@@ -29,7 +29,7 @@ Fill in `.env`:
 | `POLL_SECONDS` | no | GroupMe poll interval, default 5 |
 | `BOILERLINK_POLL_SECONDS` | no | BoilerLink poll interval, default 300 |
 | `GEMINI_QUOTA_COOLDOWN_SECONDS` | no | Pause after a Gemini quota error, default 600 |
-| `GEMINI_RATE_LIMIT_PER_MIN` | no | Per-IP limit on Gemini-backed endpoints, default 5 |
+| `SUBMIT_RATE_LIMIT_PER_MIN` | no | Per-IP limit on `POST /events/submit`, default 5 |
 | `VOTE_RATE_LIMIT_PER_MIN` | no | Per-IP limit on vote endpoints, default 30 |
 | `CORS_ALLOW_ORIGINS` | no | Comma-separated browser origins allowed to call the API, default `*` |
 | `FOOD_EVENTS_DB_PATH` | no | Override the events database location |
@@ -72,8 +72,7 @@ The Instagram poller is separate and optional: `python instagram_poller.py`.
 | `/buildings` | GET | Campus building catalog; supports `q`, `key_only`, `map_only` |
 | `/buildings/with_events` | GET | Only buildings that currently have events |
 | `/buildings/at_point` | GET | Which building a coordinate falls in or near |
-| `/events/submit` | POST | User-submitted sighting; text and/or photo, parsed by Gemini |
-| `/events/validate` | POST | Pre-submit check that required fields are present |
+| `/events/submit` | POST | User-submitted sighting from the report form; stored as entered, no AI (see below) |
 | `/events/{id}/going` | POST | Toggle an "I'm going" vote |
 | `/events/{id}/gone` | POST | Toggle a "food's gone" flag |
 | `/events/{id}/activity` | GET | Edit and merge history for an event, oldest first |
@@ -84,7 +83,23 @@ The Instagram poller is separate and optional: `python instagram_poller.py`.
 | `/dining/{abbr}/vote` | POST | Toggle today's upvote for a dining court |
 | `/health` | GET | Liveness check that also touches the database |
 
-Endpoints that call Gemini are rate limited per IP and enforce size limits on text and images, so a public deployment does not turn into an open Gemini proxy.
+### Submitting a sighting
+
+`POST /events/submit` takes the report form's fields and stores them as entered. No Gemini call is made, so the same input always produces the same event.
+
+| Field | Required | Notes |
+|---|---|---|
+| `name` | yes | Up to 120 characters |
+| `food_type` | yes | Up to 80 characters |
+| `building_abbr` | one of these | Must match a building in the catalog (case-insensitive) |
+| `lat`, `lng` | one of these | A dropped pin; resolved to the building footprint it falls in or is near |
+| `outside_building` | no | With `building_abbr` and a pin, stores "Outside <building>" at the pin's coordinates |
+| `room` | no | Up to 60 characters |
+| `starts_at` | no | ISO 8601; defaults to now. Times without an offset are read as campus time (America/Indiana/Indianapolis) |
+| `expires_at` | no | ISO 8601; defaults to 3 hours after `starts_at`. Must be after `starts_at` and in the future |
+| `description` | no | Up to 1000 characters |
+
+Submissions are rate limited per IP. The Instagram ingest endpoint still uses Gemini and enforces size limits on text and images, so a public deployment does not turn into an open Gemini proxy.
 
 ## Tests
 

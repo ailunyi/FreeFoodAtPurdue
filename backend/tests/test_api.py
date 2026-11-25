@@ -24,19 +24,18 @@ def test_at_point_clamps_max_distance(client):
     assert r.json()["abbr"] == "WALC"
 
 
-def test_gemini_endpoints_503_without_model(client):
-    assert client.post("/events/submit", json={"text": "free pizza"}).status_code == 503
-    assert client.post("/events/validate", json={"text": "free pizza"}).status_code == 503
+# No building and no pin, so it is rejected before anything is stored.
+NO_LOCATION_SPOT = {"name": "Free pizza", "food_type": "pizza"}
 
 
-def test_gemini_rate_limit(client, api_module):
+def test_submit_rate_limit(client, api_module):
     codes = [
-        client.post("/events/validate", json={"text": "pizza"}).status_code
-        for _ in range(api_module.GEMINI_RATE_LIMIT + 2)
+        client.post("/events/submit", json=NO_LOCATION_SPOT).status_code
+        for _ in range(api_module.SUBMIT_RATE_LIMIT + 2)
     ]
     assert codes.count(429) >= 2
-    # Everything before the limit was let through to the (unconfigured) model check.
-    assert codes[0] == 503
+    # Everything before the limit was let through to validation.
+    assert codes[0] == 422
 
 
 def test_vote_rate_limit(client, api_module, fresh_events_db):
@@ -88,24 +87,6 @@ def test_ingest_batch_cap(client, api_module):
     assert r.status_code == 422
 
 
-def test_extraction_cache_roundtrip_and_expiry(api_module, monkeypatch):
-    key = api_module._extraction_cache_key("some text", None)
-    api_module._extraction_cache_put(key, "raw-response")
-    assert api_module._extraction_cache_get(key) == "raw-response"
-
-    # Different content yields a different key.
-    assert api_module._extraction_cache_key("other text", None) != key
-
-    # Entries expire after the TTL.
-    import time as time_module
-    real_monotonic = time_module.monotonic
-    monkeypatch.setattr(
-        api_module.time, "monotonic",
-        lambda: real_monotonic() + api_module._EXTRACTION_TTL_SECONDS + 1,
-    )
-    assert api_module._extraction_cache_get(key) is None
-
-
 def test_dining_cache_evicts_previous_days(api_module):
     api_module._dining_cache.clear()
     api_module._dining_cache["Earhart:2026-01-01"] = {"stale": True}
@@ -126,9 +107,9 @@ def test_health(client):
 
 def test_rate_limit_ignores_spoofed_forwarded_for(client, api_module):
     codes = [
-        client.post("/events/validate", json={"text": "pizza"},
+        client.post("/events/submit", json=NO_LOCATION_SPOT,
                     headers={"X-Forwarded-For": f"10.0.0.{i}"}).status_code
-        for i in range(api_module.GEMINI_RATE_LIMIT + 2)
+        for i in range(api_module.SUBMIT_RATE_LIMIT + 2)
     ]
     assert codes.count(429) >= 2
 
@@ -153,3 +134,91 @@ def test_dining_vote_endpoints(client, fresh_events_db):
 
     assert client.post("/dining/LWSN/vote", json={"user_id": "user-a"}).status_code == 404
     assert client.post("/dining/FORD/vote", json={}).status_code == 400
+
+
+def _local(**delta):
+    import datetime
+    from zoneinfo import ZoneInfo
+    now = datetime.datetime.now(ZoneInfo("America/Indiana/Indianapolis")).replace(microsecond=0)
+    return now + datetime.timedelta(**delta)
+
+
+def test_submit_stores_fields_as_entered(client, fresh_events_db):
+    starts = _local(minutes=-10)
+    expires = _local(hours=1)
+    r = client.post("/events/submit", json={
+        "name": "  ACM Pizza Night ", "food_type": "pizza", "building_abbr": "walc",
+        "room": "1055", "description": "Leftovers by the door",
+        # Naive times are read as campus-local.
+        "starts_at": starts.replace(tzinfo=None).isoformat(),
+        "expires_at": expires.isoformat(),
+    })
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["abbr"] == "WALC" and data["building"] == "Wilmeth Active Learning Center"
+    assert (data["lat"], data["lng"]) == (40.4275, -86.9132)
+
+    with fresh_events_db.get_conn() as conn:
+        row = dict(conn.execute("SELECT * FROM events WHERE source = 'user'").fetchone())
+    assert row["name"] == "ACM Pizza Night"
+    assert row["food_type"] == "pizza"
+    assert row["room"] == "1055"
+    assert row["description"] == "Leftovers by the door"
+    assert row["starts_at"] == starts.isoformat()
+    assert row["expires_at"] == expires.isoformat()
+    assert row["name_confidence"] == 1.0
+
+
+def test_submit_defaults_times(client, fresh_events_db):
+    r = client.post("/events/submit", json={"name": "Donuts", "food_type": "donuts", "building_abbr": "LWSN"})
+    assert r.status_code == 200, r.text
+    import datetime
+    starts = datetime.datetime.fromisoformat(r.json()["startsAt"])
+    expires = datetime.datetime.fromisoformat(r.json()["expiresAt"])
+    assert abs((starts - _local()).total_seconds()) < 60
+    assert expires - starts == datetime.timedelta(hours=3)
+
+
+def test_submit_pin_resolves_building(client, fresh_events_db):
+    inside = client.post("/events/submit", json={
+        "name": "Cookies", "food_type": "cookies", "lat": 40.4275, "lng": -86.9132,
+    }).json()
+    assert inside["abbr"] == "WALC" and inside["building"] == "Wilmeth Active Learning Center"
+
+    outside = client.post("/events/submit", json={
+        "name": "Cookies", "food_type": "cookies", "building_abbr": "WALC",
+        "outside_building": True, "lat": 40.4281, "lng": -86.9141,
+    }).json()
+    assert outside["building"] == "Outside Wilmeth Active Learning Center"
+    assert (outside["lat"], outside["lng"]) == (40.4281, -86.9141)
+
+
+@pytest.mark.parametrize("payload, detail", [
+    ({"food_type": "pizza", "building_abbr": "WALC"}, None),                      # name missing
+    ({"name": "   ", "food_type": "pizza", "building_abbr": "WALC"}, None),      # blank after strip
+    ({"name": "x", "food_type": "pizza"}, "Pick a building"),
+    ({"name": "x", "food_type": "pizza", "building_abbr": "NOPE"}, "Unknown building"),
+])
+def test_submit_rejects_incomplete(client, fresh_events_db, payload, detail):
+    r = client.post("/events/submit", json=payload)
+    assert r.status_code == 422
+    if detail:
+        assert detail in r.json()["detail"]
+
+
+def test_submit_rejects_bad_times(client, fresh_events_db):
+    base = {"name": "x", "food_type": "pizza", "building_abbr": "WALC"}
+    cases = [
+        ({"starts_at": _local(hours=1).isoformat(), "expires_at": _local(minutes=30).isoformat()}, "after the start"),
+        ({"starts_at": _local(hours=-5).isoformat(), "expires_at": _local(hours=-1).isoformat()}, "already passed"),
+        ({"starts_at": _local(days=30).isoformat()}, "within"),
+    ]
+    for times, detail in cases:
+        r = client.post("/events/submit", json={**base, **times})
+        assert r.status_code == 422 and detail in r.json()["detail"], r.text
+    with fresh_events_db.get_conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0
+
+
+def test_validate_endpoint_removed(client):
+    assert client.post("/events/validate", json={"text": "pizza"}).status_code in (404, 405)

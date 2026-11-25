@@ -22,7 +22,7 @@ The original `frontend-sample-web/` and the `backend/` are unchanged.
         │   ├── SightingCard.jsx
         │   └── EventDetail.jsx
         ├── DiningPanel.jsx
-        ├── SubmitModal.jsx   # ports the original site's text+image+voice flow
+        ├── SubmitModal.jsx   # report form: name, food, building, room, times, notes
         ├── Toast.jsx
         ├── api.js            # API client (food_events, going/gone, submit)
         ├── helpers.js        # shared formatters; "Posted on …" mapping
@@ -77,7 +77,7 @@ The Saved view is backed by `localStorage['ffp.saved']` (a JSON array of event i
 
 ## Reporting a sighting
 
-The Report-a-sighting modal mirrors the original site's flow — free-text description, optional photo (auto-resized to ≤1568px JPEG), Web-Speech voice input, and an opportunistic geolocation fix. The backend infers building/time/food via AI from the text. Submits to `POST API_BASE/events/submit`.
+The Report-a-sighting modal is a plain form: event name, food, and building are required; room, start and end time, and notes are optional. The building is picked from a search of `/buildings`, or a pin dropped with the Spot-It button (or a recent geolocation fix) stands in for it. The fields go to `POST API_BASE/events/submit` and are stored as entered, with no AI extraction.
 
 ## Security notes
 

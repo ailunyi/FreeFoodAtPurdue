@@ -1,7 +1,8 @@
 // Lightweight API client for the Free Food at Purdue backend.
 // Backend endpoints are unchanged from the original site.
 
-export const API_BASE = 'https://api.freefoodatpurdue.com';
+// Override with VITE_API_BASE in .env to point at a local backend.
+export const API_BASE = import.meta.env.VITE_API_BASE || 'https://api.freefoodatpurdue.com';
 
 export function getUserId() {
   let uid = localStorage.getItem('fap_user_id');
