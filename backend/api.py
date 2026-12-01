@@ -64,7 +64,7 @@ def vote_rate_limit(request: Request) -> None:
     _rate_limit(request, VOTE_RATE_LIMIT, "vote")
 
 
-# ── Input size caps for Instagram ingest, enforced before any Gemini call ──
+# ── Input size caps for Instagram ingest, enforced before any LLM call ──
 
 MAX_TEXT_CHARS = 4_000
 MAX_IMAGE_B64_CHARS = 8_000_000  # ~6 MB decoded
@@ -83,7 +83,7 @@ def _check_submission_limits(text: Optional[str], image_base64: Optional[str], i
 
 from database import init_db, get_active_events, get_campus_buildings, get_buildings_for_events, increment_going, increment_gone, insert_event, insert_message, building_at_point, load_buildings_from_db, get_conn, get_event_activity, toggle_dining_vote, get_dining_rankings
 from boilerlink_poller import fetch_boilerlink_events
-from backend import _init_shared_resources, EXTRACTION_PROMPT, _parse_gemini_response, send_groupme_message, APP_MESSAGE_MARKER
+from backend import _init_shared_resources, EXTRACTION_PROMPT, _parse_llm_response, send_groupme_message, APP_MESSAGE_MARKER
 
 app = FastAPI(title="Food at Purdue API")
 
@@ -433,10 +433,10 @@ def ingest_instagram(body: InstagramIngest, authorization: str = Header(...)):
         _check_submission_limits(post.caption, post.image_base64, post.image_mime)
 
     import backend as _backend_module
-    model = _backend_module._gemini_model
+    llm = _backend_module._llm
     matcher = _backend_module._matcher
-    if not model or not matcher:
-        raise HTTPException(status_code=503, detail="Gemini/matcher not ready")
+    if not llm or not matcher:
+        raise HTTPException(status_code=503, detail="LLM/matcher not ready")
 
     from database import get_conn
 
@@ -453,19 +453,15 @@ def ingest_instagram(body: InstagramIngest, authorization: str = Header(...)):
             results.append({"shortcode": post.shortcode, "status": "skipped", "reason": "already exists"})
             continue
 
-        # Build Gemini prompt
+        # Build the extraction prompt
         prompt = (
             f"{EXTRACTION_PROMPT}\n\n"
             f"[Instagram post from @{post.account}]\n"
             f"{post.caption or '(no caption)'}"
         )
         try:
-            if post.image_base64:
-                mime = post.image_mime or "image/jpeg"
-                contents = [prompt, {"mime_type": mime, "data": post.image_base64}]
-                raw = model.generate_content(contents).text.strip()
-            else:
-                raw = model.generate_content(prompt).text.strip()
+            images = [(post.image_mime or "image/jpeg", post.image_base64)] if post.image_base64 else []
+            raw = llm.generate(prompt, images=images)
         except Exception as e:
             results.append({"shortcode": post.shortcode, "status": "error", "reason": str(e)})
             continue
@@ -474,7 +470,7 @@ def ingest_instagram(body: InstagramIngest, authorization: str = Header(...)):
             results.append({"shortcode": post.shortcode, "status": "skipped", "reason": "not a food event"})
             continue
 
-        event = _parse_gemini_response(raw)
+        event = _parse_llm_response(raw)
         if not event:
             results.append({"shortcode": post.shortcode, "status": "skipped", "reason": "low confidence"})
             continue

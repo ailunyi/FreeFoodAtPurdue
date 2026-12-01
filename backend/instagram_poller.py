@@ -2,7 +2,7 @@
 """
 Instagram watch list poller using instaloader.
 
-Downloads recent posts from watched Instagram accounts and uses Gemini
+Downloads recent posts from watched Instagram accounts and uses the LLM
 to extract food/event information from captions and images.
 """
 
@@ -14,14 +14,13 @@ import time
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional
 
-import google.generativeai as genai
 import instaloader
 import requests
 from dotenv import load_dotenv
 
 from building_matcher import BuildingMatcher
 from database import get_conn, get_processed_ids, init_db, insert_event, mark_processed
-from gemini_utils import GeminiQuotaError, is_quota_error
+from llm import LLMQuotaError, is_quota_error
 
 load_dotenv()
 log = logging.getLogger(__name__)
@@ -84,23 +83,23 @@ def _download_image_as_base64(url: str) -> Optional[str]:
 
 
 def extract_event_from_post(
-    gemini_model: Any,
+    llm: Any,
     caption: str,
     image_url: Optional[str],
     account: str,
 ) -> Optional[Dict[str, Any]]:
-    """Use Gemini to extract event info from an Instagram post."""
+    """Use the LLM to extract event info from an Instagram post."""
     prompt = INSTAGRAM_EXTRACTION_PROMPT.format(account=account)
     prompt = f"{prompt}\n\n{caption}"
 
     try:
-        parts = [prompt]
+        images = []
         if image_url:
             image_data = _download_image_as_base64(image_url)
             if image_data:
-                parts.append({"mime_type": "image/jpeg", "data": image_data})
+                images.append(("image/jpeg", image_data))
 
-        raw = gemini_model.generate_content(parts).text.strip()
+        raw = llm.generate(prompt, images=images)
 
         if not raw or raw == "null":
             return None
@@ -119,14 +118,14 @@ def extract_event_from_post(
 
     except Exception as e:
         if is_quota_error(e):
-            log.error("[instagram] Gemini quota/rate limit hit: %s", e)
-            raise GeminiQuotaError(str(e)) from e
-        log.error("[instagram] Gemini extraction error: %s", e)
+            log.error("[instagram] LLM quota/rate limit hit: %s", e)
+            raise LLMQuotaError(str(e)) from e
+        log.error("[instagram] LLM extraction error: %s", e)
         return None
 
 
 def poll_instagram(
-    gemini_model: Any,
+    llm: Any,
     matcher: BuildingMatcher,
     poll_seconds: float = 3600,
     max_posts: int = 10,
@@ -155,7 +154,7 @@ def poll_instagram(
         except Exception as e:
             log.warning("[instagram] login failed, continuing anonymously: %s", e)
 
-    _MAX_GEMINI_ERRORS = 3
+    _MAX_LLM_ERRORS = 3
     backoff = poll_seconds
 
     while True:
@@ -170,7 +169,7 @@ def poll_instagram(
                 try:
                     profile = instaloader.Profile.from_username(loader.context, account)
                     post_count = 0
-                    gemini_errors = 0
+                    llm_errors = 0
 
                     for post in profile.get_posts():
                         if post_count >= max_posts:
@@ -189,9 +188,9 @@ def poll_instagram(
 
                         try:
                             event = extract_event_from_post(
-                                gemini_model, caption, image_url, account
+                                llm, caption, image_url, account
                             )
-                        except GeminiQuotaError:
+                        except LLMQuotaError:
                             # Deliberately NOT marked processed — the quota failure
                             # wasn't the post's fault, so it retries next cycle.
                             log.error("[instagram] quota hit, stopping this cycle")
@@ -199,7 +198,7 @@ def poll_instagram(
                             break
 
                         if event:
-                            gemini_errors = 0
+                            llm_errors = 0
 
                             # Resolve building
                             full_name, abbr, lat, lng, name_conf = matcher.match(
@@ -244,9 +243,9 @@ def poll_instagram(
                             )
                         else:
                             mark_processed(post_id, "instagram", "non_food")
-                            gemini_errors += 1
-                            if gemini_errors >= _MAX_GEMINI_ERRORS:
-                                log.warning("[instagram] %d consecutive Gemini errors for @%s, skipping", gemini_errors, account)
+                            llm_errors += 1
+                            if llm_errors >= _MAX_LLM_ERRORS:
+                                log.warning("[instagram] %d consecutive LLM errors for @%s, skipping", llm_errors, account)
                                 break
 
                         post_count += 1

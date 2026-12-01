@@ -4,7 +4,7 @@ Thanks for your interest in the project. This page covers how to get set up and 
 
 ## Getting set up
 
-Follow the setup in [backend/README.md](backend/README.md) to run the server locally. The iOS app and web demo each have a short README in their own directory. For most backend work you do not need a Gemini key: the test suite stubs the model out entirely.
+Follow the setup in [backend/README.md](backend/README.md) to run the server locally. The iOS app and web demo each have a short README in their own directory. For most backend work you do not need an OpenAI key: the test suite stubs the model out entirely.
 
 ## Branch model
 

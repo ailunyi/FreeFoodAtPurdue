@@ -3,7 +3,7 @@
 Boilerlink event poller.
 
 Periodically fetches upcoming events from the Boilerlink discovery API,
-uses Gemini to classify each event into categories (food, club, social, ...),
+uses the LLM to classify each event into categories (food, club, social, ...),
 and stores them in the database.
 """
 
@@ -14,7 +14,6 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-import google.generativeai as genai
 import requests
 from dotenv import load_dotenv
 
@@ -28,7 +27,7 @@ from database import (
     mark_processed,
     merge_duplicate_event,
 )
-from gemini_utils import GeminiQuotaError, is_quota_error
+from llm import LLMQuotaError, is_quota_error
 
 load_dotenv()
 log = logging.getLogger(__name__)
@@ -133,10 +132,10 @@ def _might_have_food(event: dict) -> bool:
     return any(kw in text for kw in _FOOD_KEYWORDS)
 
 
-def classify_event(gemini_model: Any, event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Use Gemini to classify an event into categories.
+def classify_event(llm: Any, event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Use the LLM to classify an event into categories.
 
-    Raises _GeminiQuotaError on 429/quota/spending cap errors so the caller
+    Raises _LLMQuotaError on 429/quota/spending cap errors so the caller
     can break the loop immediately.
     """
     details = (
@@ -149,9 +148,7 @@ def classify_event(gemini_model: Any, event: Dict[str, Any]) -> Optional[Dict[st
         f"Benefits: {', '.join(event.get('benefitNames', []))}\n"
     )
     try:
-        raw = gemini_model.generate_content(
-            f"{CLASSIFICATION_PROMPT}\n\n{details}"
-        ).text.strip()
+        raw = llm.generate(f"{CLASSIFICATION_PROMPT}\n\n{details}")
         cleaned = raw
         if cleaned.startswith("```"):
             cleaned = cleaned.split("```")[1]
@@ -161,17 +158,17 @@ def classify_event(gemini_model: Any, event: Dict[str, Any]) -> Optional[Dict[st
         return json.loads(cleaned)
     except Exception as e:
         if is_quota_error(e):
-            log.error("[boilerlink] Gemini quota/rate limit hit: %s", e)
-            raise GeminiQuotaError(str(e)) from e
+            log.error("[boilerlink] LLM quota/rate limit hit: %s", e)
+            raise LLMQuotaError(str(e)) from e
         log.error("[boilerlink] classify error for '%s': %s", event.get("name"), e)
         return None
 
 
-_MAX_GEMINI_ERRORS_PER_CYCLE = 3
+_MAX_LLM_ERRORS_PER_CYCLE = 3
 
 
 def poll_boilerlink(
-    gemini_model: Any,
+    llm: Any,
     matcher: BuildingMatcher,
     poll_seconds: float = 300,
 ) -> None:
@@ -187,7 +184,7 @@ def poll_boilerlink(
             events = fetch_boilerlink_events(starts_after=now, ends_before=cutoff, take=600)
             seen = get_processed_ids("boilerlink")
 
-            gemini_errors = 0
+            llm_errors = 0
 
             for ev in events:
                 bl_id = f"boilerlink_{ev.get('id', '')}"
@@ -200,10 +197,10 @@ def poll_boilerlink(
                     log.debug("[boilerlink] keyword pre-filter skipped: %s", ev.get("name"))
                     continue
 
-                # Classify with Gemini
+                # Classify with the LLM
                 try:
-                    classification = classify_event(gemini_model, ev)
-                except GeminiQuotaError:
+                    classification = classify_event(llm, ev)
+                except LLMQuotaError:
                     # Deliberately NOT marked processed — the quota failure wasn't
                     # the event's fault, so it retries next cycle.
                     log.error("[boilerlink] quota hit, stopping this cycle")
@@ -211,14 +208,14 @@ def poll_boilerlink(
 
                 if not classification:
                     mark_processed(bl_id, "boilerlink", "error")
-                    gemini_errors += 1
-                    if gemini_errors >= _MAX_GEMINI_ERRORS_PER_CYCLE:
-                        log.warning("[boilerlink] %d consecutive Gemini errors, stopping this cycle", gemini_errors)
+                    llm_errors += 1
+                    if llm_errors >= _MAX_LLM_ERRORS_PER_CYCLE:
+                        log.warning("[boilerlink] %d consecutive LLM errors, stopping this cycle", llm_errors)
                         break
                     continue
 
                 # Reset error counter on success
-                gemini_errors = 0
+                llm_errors = 0
 
                 categories = classification.get("categories", ["other"])
                 has_free_food = classification.get("hasFreeFood", False)
@@ -236,7 +233,7 @@ def poll_boilerlink(
                     log.debug("[boilerlink] skipping non-food event: %s", ev.get("name"))
                     continue
 
-                # Reject food drives / donation events that Gemini misclassified
+                # Reject food drives / donation events that the LLM misclassified
                 _name_lower = (ev.get("name") or "").lower()
                 _desc_lower = (ev.get("description") or "").lower()
                 _reject_phrases = ["food drive", "canned food", "food donation", "food collection"]

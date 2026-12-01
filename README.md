@@ -6,8 +6,8 @@ Free Food at Purdue finds food events on and around Purdue's campus and puts the
 
 The backend pulls from three sources:
 
-- A GroupMe group chat where students post about leftover catering and free food. A poller reads new messages and uses Gemini to decide whether a message describes a real food event and to extract its details.
-- BoilerLink, Purdue's student organization event listing. Events are pre-filtered with a keyword check, then classified with Gemini so only events where you can actually eat something make it through.
+- A GroupMe group chat where students post about leftover catering and free food. A poller reads new messages and uses an OpenAI model to decide whether a message describes a real food event and to extract its details.
+- BoilerLink, Purdue's student organization event listing. Events are pre-filtered with a keyword check, then classified with the model so only events where you can actually eat something make it through.
 - Instagram accounts of Purdue organizations, parsed the same way.
 
 Extracted events are matched against a catalog of campus buildings (exact name lookup first, then embedding similarity for fuzzy references like "the union"), stored in SQLite, and served by a FastAPI application. Students can also submit sightings directly from the app, vote that they are going, or flag that the food is gone.
@@ -16,7 +16,7 @@ Extracted events are matched against a catalog of campus buildings (exact name l
 
 | Directory | What it is |
 |---|---|
-| `backend/` | FastAPI server, source pollers, Gemini extraction, SQLite storage |
+| `backend/` | FastAPI server, source pollers, LLM extraction, SQLite storage |
 | `frontend-IOS/` | SwiftUI iPhone app (map and event list) |
 | `frontend-sample-web/` | Original single-file web demo of the map |
 | `frontend-sample-web-v2/` | The live site at freefoodatpurdue.com: Vite + React client, Express server for per-event SEO pages |
@@ -26,7 +26,7 @@ Each directory has its own README with setup instructions. The backend README is
 
 ## Quick start
 
-You need Python 3.12+ and a Google Gemini API key.
+You need Python 3.12+ and an OpenAI API key.
 
 ```bash
 cd backend

@@ -30,7 +30,7 @@ def scratch_dbs(tmp_path_factory):
     root = tmp_path_factory.mktemp("dbs")
     os.environ["FOOD_EVENTS_DB_PATH"] = str(root / "food_events.db")
     os.environ["MESSAGES_DB_PATH"] = str(root / "messages.db")
-    os.environ.pop("GEMINI_API_KEY", None)
+    os.environ.pop("OPENAI_API_KEY", None)
     os.environ["INGEST_API_KEY"] = "test-ingest-key"
 
     import database

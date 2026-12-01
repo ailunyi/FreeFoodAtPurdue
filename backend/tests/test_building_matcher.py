@@ -1,7 +1,7 @@
 """Tests for building_matcher.py exact matching and no-embeddings fallback.
 
-Vector similarity requires the Gemini embedding cache, so these tests cover
-the phases that work without it: exact lookup and substring candidates.
+Most tests cover the phases that work without embeddings: exact lookup and
+substring candidates. The cache tests use a fake LLM that returns fixed vectors.
 """
 
 import pytest
@@ -67,3 +67,46 @@ def test_match_candidates_substring_ambiguity(matcher):
     assert ambiguous is True
     abbrs = {c["abbr"] for c in candidates}
     assert {"WALC", "STEW"} <= abbrs
+
+
+class FakeEmbedLLM:
+    def __init__(self, embed_model="fake-embed-1"):
+        self.embed_model = embed_model
+        self.embedded = []
+
+    def embed(self, texts):
+        self.embedded.extend(texts)
+        # Deterministic 3-d vectors; content doesn't matter for these tests.
+        return [[float(len(t)), 1.0, 0.5] for t in texts]
+
+
+def test_embedding_cache_is_tied_to_embedding_model(tmp_path, monkeypatch):
+    import building_matcher
+    monkeypatch.setattr(building_matcher, "_CACHE_PATH", str(tmp_path / "emb.npz"))
+
+    first = FakeEmbedLLM("model-a")
+    BuildingMatcher(BUILDINGS, llm=first).build_index()
+    assert first.embedded
+
+    # Same model: the cache loads.
+    same = BuildingMatcher(BUILDINGS, llm=FakeEmbedLLM("model-a"))
+    same.load_index()
+    assert same._index_ready
+
+    # Different model: the cache reads as stale, and a rebuild re-embeds
+    # everything instead of mixing vectors from two models.
+    other_llm = FakeEmbedLLM("model-b")
+    other = BuildingMatcher(BUILDINGS, llm=other_llm)
+    other.load_index()
+    assert not other._index_ready
+    other.build_index()
+    assert sorted(other_llm.embedded) == sorted(first.embedded)
+
+
+def test_no_llm_means_exact_match_only(tmp_path, monkeypatch):
+    import building_matcher
+    monkeypatch.setattr(building_matcher, "_CACHE_PATH", str(tmp_path / "emb.npz"))
+    m = BuildingMatcher(BUILDINGS)
+    m.load_index()
+    assert not m._index_ready
+    assert m.match("WALC")[1] == "WALC"
