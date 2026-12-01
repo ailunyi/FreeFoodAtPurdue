@@ -1,5 +1,4 @@
 import datetime
-import hashlib
 import json
 import logging
 import os
@@ -15,7 +14,7 @@ log = logging.getLogger(__name__)
 import requests as http_requests
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 INGEST_API_KEY = os.getenv("INGEST_API_KEY", "")
 
@@ -32,7 +31,7 @@ def _require_ingest_key(authorization: str = Header(...)):
 
 _RATE_BUCKETS: dict[str, deque] = defaultdict(deque)
 _RATE_WINDOW_SECONDS = 60.0
-GEMINI_RATE_LIMIT = int(os.getenv("GEMINI_RATE_LIMIT_PER_MIN", "5"))
+SUBMIT_RATE_LIMIT = int(os.getenv("SUBMIT_RATE_LIMIT_PER_MIN", "5"))
 VOTE_RATE_LIMIT = int(os.getenv("VOTE_RATE_LIMIT_PER_MIN", "30"))
 
 
@@ -57,15 +56,15 @@ def _rate_limit(request: Request, limit: int, scope: str) -> None:
             del _RATE_BUCKETS[k]
 
 
-def gemini_rate_limit(request: Request) -> None:
-    _rate_limit(request, GEMINI_RATE_LIMIT, "gemini")
+def submit_rate_limit(request: Request) -> None:
+    _rate_limit(request, SUBMIT_RATE_LIMIT, "submit")
 
 
 def vote_rate_limit(request: Request) -> None:
     _rate_limit(request, VOTE_RATE_LIMIT, "vote")
 
 
-# ── Input size caps, enforced before any Gemini call ──
+# ── Input size caps for Instagram ingest, enforced before any Gemini call ──
 
 MAX_TEXT_CHARS = 4_000
 MAX_IMAGE_B64_CHARS = 8_000_000  # ~6 MB decoded
@@ -81,40 +80,8 @@ def _check_submission_limits(text: Optional[str], image_base64: Optional[str], i
         raise HTTPException(status_code=422, detail=f"Unsupported image type: {image_mime}")
 
 
-# ── Short-TTL extraction cache so an ambiguity confirm-resubmit doesn't
-#    re-run the same Gemini extraction on identical text/image ──
 
-_EXTRACTION_CACHE: dict[str, tuple[float, str]] = {}  # key -> (monotonic ts, raw response)
-_EXTRACTION_TTL_SECONDS = 600.0
-_EXTRACTION_CACHE_MAX = 200
-
-
-def _extraction_cache_key(text: Optional[str], image_base64: Optional[str]) -> str:
-    h = hashlib.sha256()
-    h.update((text or "").encode())
-    h.update(b"\x00")
-    h.update((image_base64 or "").encode())
-    return h.hexdigest()
-
-
-def _extraction_cache_get(key: str) -> Optional[str]:
-    entry = _EXTRACTION_CACHE.get(key)
-    if entry and time.monotonic() - entry[0] < _EXTRACTION_TTL_SECONDS:
-        return entry[1]
-    _EXTRACTION_CACHE.pop(key, None)
-    return None
-
-
-def _extraction_cache_put(key: str, raw: str) -> None:
-    now = time.monotonic()
-    if len(_EXTRACTION_CACHE) >= _EXTRACTION_CACHE_MAX:
-        for k in [k for k, (ts, _) in _EXTRACTION_CACHE.items() if now - ts >= _EXTRACTION_TTL_SECONDS]:
-            del _EXTRACTION_CACHE[k]
-        while len(_EXTRACTION_CACHE) >= _EXTRACTION_CACHE_MAX:
-            _EXTRACTION_CACHE.pop(next(iter(_EXTRACTION_CACHE)))
-    _EXTRACTION_CACHE[key] = (now, raw)
-
-from database import init_db, get_active_events, get_campus_buildings, get_buildings_for_events, increment_going, increment_gone, insert_event, insert_message, building_at_point, get_conn, get_event_activity, toggle_dining_vote, get_dining_rankings
+from database import init_db, get_active_events, get_campus_buildings, get_buildings_for_events, increment_going, increment_gone, insert_event, insert_message, building_at_point, load_buildings_from_db, get_conn, get_event_activity, toggle_dining_vote, get_dining_rankings
 from boilerlink_poller import fetch_boilerlink_events
 from backend import _init_shared_resources, EXTRACTION_PROMPT, _parse_gemini_response, send_groupme_message, APP_MESSAGE_MARKER
 
@@ -231,157 +198,118 @@ def buildings_at_point(
     }
 
 
+# Times without an offset are read as campus-local time.
+LOCAL_TZ = ZoneInfo("America/Indiana/Indianapolis")
+
+# Matches the active-window rule for events with no end time (database.get_active_events).
+DEFAULT_EVENT_HOURS = 3
+MAX_SUBMIT_LEAD_DAYS = 14
+
+
 class SpotSubmission(BaseModel):
-    text:                Optional[str]   = None
-    image_base64:        Optional[str]   = None
-    image_mime:          Optional[str]   = None
-    lat:                 Optional[float] = None
-    lng:                 Optional[float] = None
-    building_abbr:       Optional[str]   = None
-    outside_building:    bool            = False
-    force_building_abbr: Optional[str]   = None  # user-confirmed building after ambiguity prompt
-    is_testing:          bool            = False  # true when submitted from frontend dev mode
+    """A sighting from the report form. Every field is taken as entered; nothing is inferred."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name:             str                         = Field(min_length=1, max_length=120)
+    food_type:        str                         = Field(min_length=1, max_length=80)
+    building_abbr:    Optional[str]               = Field(default=None, max_length=16)
+    room:             Optional[str]               = Field(default=None, max_length=60)
+    lat:              Optional[float]             = Field(default=None, ge=-90, le=90)
+    lng:              Optional[float]             = Field(default=None, ge=-180, le=180)
+    outside_building: bool                        = False
+    starts_at:        Optional[datetime.datetime] = None  # defaults to now
+    expires_at:       Optional[datetime.datetime] = None  # defaults to starts_at + DEFAULT_EVENT_HOURS
+    description:      Optional[str]               = Field(default=None, max_length=1000)
+    is_testing:       bool                        = False  # true when submitted from frontend dev mode
+
+
+def _to_local(dt: datetime.datetime) -> datetime.datetime:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=LOCAL_TZ)
+    return dt.astimezone(LOCAL_TZ).replace(microsecond=0)
+
+
+def _fmt_local(dt: datetime.datetime) -> str:
+    return f"{dt:%a %b} {dt.day}, {dt.hour % 12 or 12}:{dt:%M %p}"
+
+
+def _resolve_submission_location(body: SpotSubmission):
+    """Return (full_name, abbr, lat, lng, name_confidence) for a submission.
+
+    A picked building wins; otherwise the dropped pin is looked up against
+    building footprints. Without either, the submission is rejected.
+    """
+    has_pin = body.lat is not None and body.lng is not None
+    if body.building_abbr:
+        abbr = body.building_abbr.upper()
+        bldg = load_buildings_from_db().get(abbr)
+        if not bldg:
+            raise HTTPException(status_code=422, detail=f"Unknown building: {body.building_abbr}")
+        if body.outside_building and has_pin:
+            # Use the actual drop point, not the building centroid
+            return f"Outside {bldg['full_name']}", abbr, body.lat, body.lng, 1.0
+        return bldg["full_name"], abbr, bldg["lat"], bldg["lng"], 1.0
+
+    if has_pin:
+        geo = building_at_point(body.lat, body.lng)
+        if not geo:
+            return None, None, body.lat, body.lng, 0.0
+        if geo["inside"]:
+            return geo["full_name"], geo["abbr"], geo["lat"], geo["lng"], 0.9
+        return f"Outside {geo['full_name']}", geo["abbr"], body.lat, body.lng, 0.9
+
+    raise HTTPException(status_code=422, detail="Pick a building or drop a pin on the map")
 
 
 @app.post("/events/submit")
-def submit_event(body: SpotSubmission, _rl: None = Depends(gemini_rate_limit)):
-    import backend as _backend_module
-    model = _backend_module._gemini_model
-    matcher = _backend_module._matcher
+def submit_event(body: SpotSubmission, _rl: None = Depends(submit_rate_limit)):
+    now = datetime.datetime.now(LOCAL_TZ).replace(microsecond=0)
+    starts = _to_local(body.starts_at) if body.starts_at else now
+    expires = (_to_local(body.expires_at) if body.expires_at
+               else starts + datetime.timedelta(hours=DEFAULT_EVENT_HOURS))
+    if expires <= starts:
+        raise HTTPException(status_code=422, detail="End time must be after the start time")
+    if expires <= now:
+        raise HTTPException(status_code=422, detail="That end time has already passed")
+    if starts > now + datetime.timedelta(days=MAX_SUBMIT_LEAD_DAYS):
+        raise HTTPException(status_code=422, detail=f"Start time must be within {MAX_SUBMIT_LEAD_DAYS} days")
 
-    if not model:
-        raise HTTPException(status_code=503, detail="Gemini model not configured")
-    if not matcher:
-        raise HTTPException(status_code=503, detail="Building matcher not initialized")
-    if not body.text and not body.image_base64:
-        raise HTTPException(status_code=400, detail="Provide text or image_base64")
-    _check_submission_limits(body.text, body.image_base64, body.image_mime)
-
-    # Reuse a recent extraction of the exact same text/image (e.g. the
-    # confirm-resubmit after an ambiguous building prompt) instead of paying
-    # for a second Gemini call.
-    cache_key = _extraction_cache_key(body.text, body.image_base64)
-    raw_response = _extraction_cache_get(cache_key)
-    if raw_response is None:
-        try:
-            if body.image_base64:
-                mime = body.image_mime or "image/jpeg"
-                prompt = f"{EXTRACTION_PROMPT}\n\n{body.text}" if body.text else EXTRACTION_PROMPT
-                contents = [prompt, {"mime_type": mime, "data": body.image_base64}]
-                raw_response = model.generate_content(contents).text.strip()
-            else:
-                raw_response = model.generate_content(
-                    f"{EXTRACTION_PROMPT}\n\n{body.text}"
-                ).text.strip()
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"Gemini error: {e}")
-        _extraction_cache_put(cache_key, raw_response)
-
-    if not raw_response or raw_response == "null":
-        raise HTTPException(status_code=422, detail="Could not detect a food event in the submission")
-
-    event = _parse_gemini_response(raw_response)
-    if not event:
-        raise HTTPException(status_code=422, detail="Could not detect a food event in the submission")
-
-    # Priority: 1) force_building_abbr (user confirmed after ambiguity), 2) Gemini extraction,
-    #           3) pin-detected building, 4) geo-lookup from coords
-    if body.force_building_abbr:
-        from database import load_buildings_from_db
-        all_bldgs = load_buildings_from_db()
-        bldg = all_bldgs.get(body.force_building_abbr.upper())
-        if bldg:
-            full_name = bldg["full_name"]
-            abbr = body.force_building_abbr.upper()
-            blat, blng = bldg["lat"], bldg["lng"]
-            name_conf = 1.0
-        else:
-            raise HTTPException(status_code=422, detail=f"Unknown building abbreviation: {body.force_building_abbr}")
-    else:
-        best_result, candidates, is_ambiguous = matcher.match_candidates(event.get("building"))
-        full_name, abbr, blat, blng, name_conf = best_result
-
-        # If ambiguous, return candidates for the user to pick — do not insert yet
-        if is_ambiguous:
-            return {
-                "status": "ambiguous",
-                "candidates": candidates,
-            }
-
-    if not abbr and body.building_abbr:
-        # Text didn't mention a building — fall back to the pin-detected one
-        from database import load_buildings_from_db
-        all_bldgs = load_buildings_from_db()
-        bldg = all_bldgs.get(body.building_abbr)
-        if bldg:
-            full_name = bldg["full_name"]
-            if body.outside_building:
-                full_name = f"Outside {full_name}"
-                # Use the actual drop point, not the building centroid
-                blat, blng = body.lat, body.lng
-            else:
-                blat, blng = bldg["lat"], bldg["lng"]
-            abbr = body.building_abbr
-            name_conf = 1.0
-
-    if not abbr and body.lat is not None and body.lng is not None:
-        geo_result = building_at_point(body.lat, body.lng)
-        if geo_result:
-            full_name = geo_result["full_name"]
-            if not geo_result["inside"]:
-                full_name = f"Outside {full_name}"
-                # Use the actual drop point, not the building centroid
-                blat, blng = body.lat, body.lng
-            else:
-                blat, blng = geo_result["lat"], geo_result["lng"]
-            abbr = geo_result["abbr"]
-            name_conf = 0.9
-
-    final_lat = blat if blat is not None else body.lat
-    final_lng = blng if blng is not None else body.lng
+    full_name, abbr, lat, lng, name_conf = _resolve_submission_location(body)
+    room = body.room or None
+    description = body.description or None
 
     message_id = f"user_{uuid.uuid4().hex}"
     insert_event(
         message_id       = message_id,
         building         = full_name,
         building_abbr    = abbr,
-        room             = event.get("room"),
-        food_type        = event.get("foodType"),
-        name             = event.get("name"),
-        description      = event.get("description"),
-        starts_at        = event.get("startsAt"),
-        expires_at       = event.get("expiresAt"),
-        confidence       = event.get("confidence", 0),
-        lat              = final_lat,
-        lng              = final_lng,
-        is_free          = bool(event.get("isFree", True)),
+        room             = room,
+        food_type        = body.food_type,
+        name             = body.name,
+        description      = description,
+        starts_at        = starts.isoformat(),
+        expires_at       = expires.isoformat(),
+        confidence       = 1.0,
+        lat              = lat,
+        lng              = lng,
+        is_free          = True,
         is_testing       = body.is_testing,
         source           = "user",
         name_confidence  = name_conf,
-        dietary_info     = event.get("dietary"),
     )
 
     # Notify the test GroupMe group
     test_group_id = os.getenv("TEST_GROUP_ID", "").strip()
     groupme_token = os.getenv("GROUPME_TOKEN", "").strip()
     if test_group_id and groupme_token:
-        lines = [APP_MESSAGE_MARKER]
-        if event.get("name"):
-            lines.append(f"📌 {event['name']}")
+        lines = [APP_MESSAGE_MARKER, f"📌 {body.name}"]
         if full_name:
-            loc = full_name
-            if event.get("room"):
-                loc += f", Room {event['room']}"
-            lines.append(f"🏛 {loc}")
-        if event.get("foodType"):
-            lines.append(f"🍽 {event['foodType']}")
-        if event.get("description"):
-            lines.append(f"📝 {event['description']}")
-        if event.get("startsAt"):
-            lines.append(f"🕐 Starts: {event['startsAt']}")
-        if event.get("expiresAt"):
-            lines.append(f"⏰ Until: {event['expiresAt']}")
-        lines.append("🆓 Free" if event.get("isFree") else "💰 Paid")
+            lines.append(f"🏛 {full_name}, Room {room}" if room else f"🏛 {full_name}")
+        lines.append(f"🍽 {body.food_type}")
+        if description:
+            lines.append(f"📝 {description}")
+        lines.append(f"🕐 Starts: {_fmt_local(starts)}")
+        lines.append(f"⏰ Until: {_fmt_local(expires)}")
         try:
             msg_text = "\n".join(lines)
             send_groupme_message(groupme_token, test_group_id, msg_text)
@@ -401,15 +329,14 @@ def submit_event(body: SpotSubmission, _rl: None = Depends(gemini_rate_limit)):
         "status":          "ok",
         "building":        full_name,
         "abbr":            abbr,
-        "lat":             final_lat,
-        "lng":             final_lng,
-        "name":            event.get("name"),
-        "description":     event.get("description"),
-        "foodType":        event.get("foodType"),
-        "startsAt":        event.get("startsAt"),
-        "isFree":          event.get("isFree"),
-        "expiresAt":       event.get("expiresAt"),
-        "confidence":      event.get("confidence"),
+        "lat":             lat,
+        "lng":             lng,
+        "name":            body.name,
+        "description":     description,
+        "foodType":        body.food_type,
+        "startsAt":        starts.isoformat(),
+        "expiresAt":       expires.isoformat(),
+        "isFree":          True,
         "name_confidence": name_conf,
     }
 
@@ -442,8 +369,6 @@ def event_activity(event_id: int):
 # `today` is computed in Indianapolis-local time so an 11:59 PM vote can't
 # leak into the next day's bucket.
 
-LOCAL_TZ = ZoneInfo("America/Indiana/Indianapolis")
-
 def _today_local() -> str:
     return datetime.datetime.now(LOCAL_TZ).date().isoformat()
 
@@ -467,60 +392,6 @@ def dining_vote(abbr: str, body: VoteBody = VoteBody(), _rl: None = Depends(vote
     today = _today_local()
     voted, count = toggle_dining_vote(body.user_id, abbr_u, today)
     return {"abbr": abbr_u, "voted": voted, "votes": count, "date": today}
-
-
-VALIDATION_PROMPT = """
-You are a food event validator for Purdue University campus.
-Analyze this event description and determine which required fields are present or missing.
-
-Required fields:
-- name: An event name or title (e.g. "Free Pizza at IEEE Meeting")
-- location: A building, room, or place on campus (e.g. "WALC 1087", "Lawson lobby")
-- foodType: What food is available (e.g. "pizza", "donuts and coffee")
-- time: When it's happening - start time, end time, or duration (e.g. "until 4pm", "from 5-7pm")
-
-Respond with ONLY a JSON object (no markdown):
-{
-  "fields": {
-    "name": {"found": true, "value": "Free Pizza at IEEE", "span": "Free Pizza at IEEE"},
-    "location": {"found": true, "value": "WALC 1087", "span": "WALC 1087"},
-    "foodType": {"found": true, "value": "pizza", "span": "pizza"},
-    "time": {"found": false, "value": null, "span": null}
-  },
-  "isFree": true,
-  "confidence": 0.85,
-  "suggestion": "Add when the food will be available or when the event ends."
-}
-
-"span" should be the exact substring from the original text that corresponds to each field.
-"suggestion" should be a brief tip about what's missing, or null if everything is present.
-
-Event description:
-""".strip()
-
-
-@app.post("/events/validate")
-def validate_event(body: SpotSubmission, _rl: None = Depends(gemini_rate_limit)):
-    import backend as _backend_module
-    model = _backend_module._gemini_model
-    if not model:
-        raise HTTPException(status_code=503, detail="Gemini model not configured")
-    if not body.text:
-        raise HTTPException(status_code=400, detail="Provide text to validate")
-    _check_submission_limits(body.text, None, None)
-
-    try:
-        raw = model.generate_content(f"{VALIDATION_PROMPT}\n\n{body.text}").text.strip()
-        cleaned = raw
-        if cleaned.startswith("```"):
-            cleaned = cleaned.split("```")[1]
-            if cleaned.startswith("json"):
-                cleaned = cleaned[4:]
-            cleaned = cleaned.strip()
-        result = json.loads(cleaned)
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Validation error: {e}")
 
 
 @app.get("/boilerlink/events")

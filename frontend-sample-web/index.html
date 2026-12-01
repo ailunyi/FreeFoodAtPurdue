@@ -542,6 +542,7 @@
     #spot-modal {
       background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
       width: min(440px, 92vw);
+      max-height: 90vh; overflow-y: auto; box-sizing: border-box;
       box-shadow: 0 8px 32px rgba(0,0,0,.18);
       transform: translateY(16px) scale(.97); transition: transform .2s;
       padding: 20px 22px 18px;
@@ -549,59 +550,40 @@
     #spot-overlay.show #spot-modal { transform: translateY(0) scale(1); }
     #spot-modal h2 { font-size: .95rem; font-weight: 700; color: var(--text-primary); margin-bottom: 4px; }
     #spot-modal .spot-hint { font-size: .73rem; color: var(--text-muted); margin-bottom: 14px; }
-    .spot-hint .hint-name { color: #1565c0; font-weight: 600; }
-    .spot-hint .hint-location { color: #2e7d32; font-weight: 600; }
-    .spot-hint .hint-foodType { color: #e65100; font-weight: 600; }
-    .spot-hint .hint-time { color: #7b1fa2; font-weight: 600; }
-    .spot-hint .hint-missing { text-decoration: underline wavy #d32f2f; }
-    #spot-loc-hint { font-size: .7rem; color: var(--text-muted); margin-bottom: 12px; }
-    #spot-text {
-      width: 100%; min-height: 80px; resize: vertical;
-      border: 1px solid var(--border-btn); border-radius: 8px;
-      padding: 9px 11px; font-size: .84rem; color: var(--text-primary);
+    #spot-loc-hint { font-size: .7rem; color: var(--text-muted); margin-top: 6px; }
+    .spot-field { display: block; margin-bottom: 10px; min-width: 0; }
+    .spot-field > span { display: block; font-size: .72rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; }
+    .spot-row { display: flex; flex-wrap: wrap; column-gap: 10px; }
+    .spot-row .spot-field { flex: 1 1 170px; margin-bottom: 4px; }
+    .spot-note { font-size: .7rem; color: var(--text-muted); margin-bottom: 10px; }
+    .spot-input, #spot-text {
+      width: 100%; border: 1px solid var(--border-btn); border-radius: 8px;
+      padding: 8px 11px; font-size: .84rem; color: var(--text-primary);
       background: var(--surface-input); font-family: inherit;
-      box-sizing: border-box; margin-bottom: 10px;
+      box-sizing: border-box; margin: 0;
     }
-    #spot-text:focus { outline: none; border-color: var(--accent); }
-    #spot-image-label {
-      display: inline-block; cursor: pointer;
-      font-size: .74rem; color: var(--text-secondary);
-      border: 1px dashed var(--border-input); border-radius: 7px;
-      padding: 5px 12px;
-      background: var(--surface-light);
+    #spot-text { min-height: 64px; resize: vertical; }
+    .spot-input:focus, #spot-text:focus { outline: none; border-color: var(--accent); }
+    .spot-input.spot-missing { border-color: #d32f2f; box-shadow: 0 0 0 1px #d32f2f; }
+    #spot-building-picked {
+      display: flex; align-items: center; gap: 8px; justify-content: space-between;
+      padding: 8px 11px; border: 1px solid var(--border-btn); border-radius: 8px;
+      background: var(--surface-light); font-size: .84rem; color: var(--text-primary);
     }
-    #spot-image-label:hover { background: var(--surface-hover); }
-    #spot-image-input { display: none; }
-    #spot-image-preview { font-size: .72rem; color: var(--text-body); margin-bottom: 10px; display: none; }
-    .spot-actions { display: flex; gap: 8px; justify-content: flex-end; }
-
-    /* ── Validation highlights ── */
-    #spot-suggestion { font-size: .73rem; color: var(--text-muted); margin-top: 6px; font-style: italic; }
-    #spot-loc-picker { margin-top: 10px; padding: 10px 12px; background: var(--surface-light); border-radius: 10px; border: 1px solid var(--border-btn); }
-    #spot-loc-picker-label { font-size: .8rem; font-weight: 700; color: var(--text-primary); margin-bottom: 8px; }
-    #spot-loc-picker-btns { display: flex; flex-direction: column; gap: 6px; }
+    .spot-link {
+      background: none; border: none; padding: 0; cursor: pointer; flex-shrink: 0;
+      color: var(--accent); font-size: .78rem; font-weight: 600;
+    }
+    #spot-building-results { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
     .loc-pick-btn {
       background: var(--surface); border: 1.5px solid var(--border-btn); border-radius: 8px;
-      padding: 8px 12px; text-align: left; cursor: pointer; font-size: .82rem;
+      padding: 7px 12px; text-align: left; cursor: pointer; font-size: .82rem;
       color: var(--text-primary); transition: background .15s, border-color .15s;
     }
     .loc-pick-btn:hover { background: var(--surface-hover); border-color: var(--accent); }
     .loc-pick-btn .loc-pick-score { font-size: .7rem; color: var(--text-muted); margin-left: 6px; }
-    #spot-text-wrap { position: relative; margin-bottom: 10px; }
-    #spot-text-wrap #spot-text { margin-bottom: 0; }
-    #spot-highlighted {
-      position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-      padding: 9px 11px;
-      border: 1px solid var(--accent); border-radius: 8px;
-      background: var(--surface-input); font-size: .84rem; line-height: 1.5;
-      color: var(--text-primary); cursor: text; display: none;
-      white-space: pre-wrap; word-wrap: break-word;
-      overflow-y: auto;
-    }
-    #spot-highlighted .hl-name { background: #bbdefb; border-radius: 3px; padding: 0 3px; }
-    #spot-highlighted .hl-location { background: #c8e6c9; border-radius: 3px; padding: 0 3px; }
-    #spot-highlighted .hl-foodType { background: #ffe0b2; border-radius: 3px; padding: 0 3px; }
-    #spot-highlighted .hl-time { background: #e1bee7; border-radius: 3px; padding: 0 3px; }
+    #spot-suggestion { font-size: .75rem; color: #d32f2f; margin-top: 2px; min-height: 1em; }
+    .spot-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
     #spot-cancel {
       background: none; border: 1px solid var(--border-btn); color: var(--text-secondary);
       border-radius: 8px; padding: 7px 16px; font-size: .8rem; cursor: pointer;
@@ -615,30 +597,6 @@
     #spot-submit:hover { filter: brightness(.93); }
     #spot-submit:disabled { opacity: .5; cursor: not-allowed; }
 
-    /* ── Attach + Voice row ── */
-    #spot-attach-row {
-      display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
-      width: 100%; box-sizing: border-box;
-    }
-    #spot-attach-row #spot-mic-btn { margin-left: auto; }
-    #spot-mic-btn {
-      display: flex; align-items: center; gap: 6px;
-      padding: 6px 14px; border-radius: 7px;
-      border: 1px solid var(--border-btn); background: var(--surface-light);
-      color: var(--text-body); font-size: .78rem; font-weight: 600;
-      cursor: pointer; transition: background .15s, border-color .15s;
-      white-space: nowrap;
-    }
-    #spot-mic-btn:hover { background: var(--surface-hover); }
-    #spot-mic-btn.listening {
-      background: #fdeee8; border-color: #f0b898; color: #a03010;
-      animation: micPulse 1.2s ease-in-out infinite;
-    }
-    #spot-mic-btn:disabled { opacity: .45; cursor: not-allowed; animation: none; }
-    @keyframes micPulse {
-      0%, 100% { box-shadow: 0 0 0 0 rgba(192,80,32,.3); }
-      50%       { box-shadow: 0 0 0 6px rgba(192,80,32,0); }
-    }
     #spot-voice-status {
       font-size: .71rem; color: var(--text-muted); font-style: italic; flex: 1;
     }
@@ -710,24 +668,37 @@
 <div id="spot-overlay">
   <div id="spot-modal">
     <h2>🍕 Food Spotted!</h2>
-    <div class="spot-hint">Describe what you saw — <span class="hint-name">Event Name</span>, <span class="hint-location">Location</span>, <span class="hint-foodType">Food Type</span>, <span class="hint-time">Time</span></div>
-    <div id="spot-loc-hint"></div>
-    <div id="spot-text-wrap">
-      <textarea id="spot-text" placeholder="e.g. free pizza in the WALC lobby until 4pm"></textarea>
-      <div id="spot-highlighted"></div>
+    <div class="spot-hint">Tell us what, where, and when. Fields marked * are required.</div>
+    <label class="spot-field"><span>Event name *</span>
+      <input id="spot-name" class="spot-input" maxlength="120" placeholder="e.g. ACM pizza night"/></label>
+    <label class="spot-field"><span>Food *</span>
+      <input id="spot-food" class="spot-input" maxlength="80" placeholder="e.g. Pizza" list="spot-food-options"/>
+      <datalist id="spot-food-options">
+        <option value="Pizza"></option><option value="Donuts"></option><option value="Cookies"></option>
+        <option value="Bagels"></option><option value="Sandwiches"></option><option value="Snacks"></option>
+        <option value="Coffee"></option><option value="Boba"></option><option value="Ice cream"></option>
+      </datalist></label>
+    <div class="spot-field"><span>Building *</span>
+      <div id="spot-building-picked" style="display:none">
+        <span id="spot-building-name"></span>
+        <button type="button" class="spot-link" onclick="_clearSpotBuilding()">Change</button>
+      </div>
+      <div id="spot-building-search">
+        <input id="spot-building" class="spot-input" autocomplete="off" aria-label="Building" placeholder="Search by name or code, e.g. WALC"/>
+        <div id="spot-building-results"></div>
+        <div id="spot-loc-hint"></div>
+      </div>
     </div>
-    <div id="spot-attach-row">
-      <label id="spot-image-label" for="spot-image-input">📷 Attach a photo or flyer (optional)</label>
-      <button id="spot-mic-btn" onclick="toggleVoiceInput()" title="Speak your description">🎙 Speak</button>
-      <span id="spot-voice-status"></span>
+    <label class="spot-field"><span>Room or spot</span>
+      <input id="spot-room" class="spot-input" maxlength="60" placeholder="e.g. 1055, or lobby"/></label>
+    <div class="spot-row">
+      <label class="spot-field"><span>Starts</span><input id="spot-starts" type="datetime-local" class="spot-input"/></label>
+      <label class="spot-field"><span>Until</span><input id="spot-until" type="datetime-local" class="spot-input"/></label>
     </div>
-    <input type="file" id="spot-image-input" accept="image/*"/>
-    <div id="spot-image-preview"></div>
-    <div id="spot-suggestion"></div>
-    <div id="spot-loc-picker" style="display:none">
-      <div id="spot-loc-picker-label">📍 Where exactly did you see this?</div>
-      <div id="spot-loc-picker-btns"></div>
-    </div>
+    <div class="spot-note">Leave “Until” empty if you're not sure — the post stays up for 3 hours.</div>
+    <label class="spot-field"><span>Notes</span>
+      <textarea id="spot-text" maxlength="1000" placeholder="Anything else? e.g. vegetarian options"></textarea></label>
+    <div id="spot-suggestion" role="alert"></div>
     <div class="spot-actions">
       <button id="spot-cancel" onclick="closeSpotModal()">Cancel</button>
       <button id="spot-submit" onclick="submitSpot()">Submit</button>
@@ -1508,9 +1479,8 @@ function toast(msg, ms = 3000) {
 
 // ── Food Spotted FAB ──
 let _spotLat = null, _spotLng = null;
-let _spotImageBase64 = null, _spotImageMime = null;
 let _spotBuildingAbbr = null, _spotOutsideBuilding = false;
-let _spotValidated = false;
+let _spotPicked = null; // { abbr, full_name } chosen in the Building field
 
 function detectBuildingAtPoint(screenX, screenY) {
   // Use Mapbox queryRenderedFeatures for instant hit-testing
@@ -1654,16 +1624,13 @@ _fab.addEventListener('touchstart', e => {
 
 function openSpotModal(locHintText) {
   dismissOverlays();
-  _validationCache = null;
-  document.getElementById('spot-text').value = '';
-  document.getElementById('spot-highlighted').style.display = 'none';
-
-  _spotValidated = false;
-  document.getElementById('spot-image-preview').style.display = 'none';
-  document.getElementById('spot-image-preview').textContent = '';
-  document.getElementById('spot-image-input').value = '';
-  _spotImageBase64 = null;
-  _spotImageMime   = null;
+  for (const id of ['spot-name', 'spot-food', 'spot-building', 'spot-room', 'spot-until', 'spot-text']) {
+    document.getElementById(id).value = '';
+  }
+  document.getElementById('spot-starts').value = _toLocalInput(new Date());
+  document.querySelectorAll('#spot-modal .spot-missing').forEach(el => el.classList.remove('spot-missing'));
+  document.getElementById('spot-suggestion').textContent = '';
+  document.getElementById('spot-building-results').innerHTML = '';
 
   const locHintEl = document.getElementById('spot-loc-hint');
   if (locHintText) {
@@ -1705,233 +1672,168 @@ function openSpotModal(locHintText) {
     }
   }
 
+  // A pin dropped on a building pre-fills the Building field.
+  _clearSpotBuilding();
+  if (_spotBuildingAbbr) _pickSpotBuilding({ abbr: _spotBuildingAbbr, full_name: _spotBuildingAbbr }, true);
+
   document.getElementById('spot-overlay').classList.add('show');
-  setTimeout(() => document.getElementById('spot-text').focus(), 250);
+  setTimeout(() => document.getElementById('spot-name').focus(), 250);
 }
 
 function closeSpotModal() {
   document.getElementById('spot-overlay').classList.remove('show');
-  document.getElementById('spot-highlighted').style.display = 'none';
-  document.getElementById('spot-loc-picker').style.display = 'none';
-  document.getElementById('spot-loc-picker-btns').innerHTML = '';
 }
 
 document.getElementById('spot-overlay').addEventListener('click', e => {
   if (e.target === e.currentTarget) closeSpotModal();
 });
 
-document.getElementById('spot-image-input').addEventListener('change', e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = ev => {
-    const dataUrl = ev.target.result;
-    const commaIdx = dataUrl.indexOf(',');
-    _spotImageBase64 = dataUrl.slice(commaIdx + 1);
-    _spotImageMime   = file.type || 'image/jpeg';
-    const preview = document.getElementById('spot-image-preview');
-    preview.textContent = `📎 ${file.name}`;
-    preview.style.display = '';
-  };
-  reader.readAsDataURL(file);
+const DEFAULT_EVENT_HOURS = 3; // keep in sync with DEFAULT_EVENT_HOURS in backend/api.py
+
+// Value for <input type="datetime-local"> in the browser's local time.
+function _toLocalInput(date) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+// Buildings merged from Google Places carry generated codes (GPL…) that mean
+// nothing to people, so only show real campus building codes.
+const _showCode = abbr => !abbr.startsWith('GPL');
+
+function _pickSpotBuilding(b, resolveName = false) {
+  _spotPicked = b;
+  document.getElementById('spot-building-name').textContent =
+    '🏛 ' + b.full_name + (b.full_name !== b.abbr && _showCode(b.abbr) ? ` (${b.abbr})` : '');
+  document.getElementById('spot-building-picked').style.display = 'flex';
+  document.getElementById('spot-building-search').style.display = 'none';
+  document.getElementById('spot-building').classList.remove('spot-missing');
+  if (resolveName) {
+    fetch(`${API_BASE}/buildings?q=${encodeURIComponent(b.abbr)}`)
+      .then(r => r.ok ? r.json() : [])
+      .then(list => {
+        const hit = list.find(x => x.abbr === b.abbr);
+        if (hit && _spotPicked && _spotPicked.abbr === b.abbr) _pickSpotBuilding({ abbr: b.abbr, full_name: hit.full_name });
+      })
+      .catch(() => {});
+  }
+}
+
+function _clearSpotBuilding() {
+  _spotPicked = null;
+  document.getElementById('spot-building-picked').style.display = 'none';
+  document.getElementById('spot-building-search').style.display = '';
+}
+
+// Building search: plain substring match on abbreviation, name, and aliases.
+let _spotSearchTimer = null;
+document.getElementById('spot-building').addEventListener('input', e => {
+  clearTimeout(_spotSearchTimer);
+  const q = e.target.value.trim();
+  const results = document.getElementById('spot-building-results');
+  if (q.length < 2) { results.innerHTML = ''; return; }
+  _spotSearchTimer = setTimeout(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/buildings?q=${encodeURIComponent(q)}`);
+      const list = res.ok ? await res.json() : [];
+      results.innerHTML = '';
+      for (const b of list.slice(0, 8)) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'loc-pick-btn';
+        btn.textContent = '🏛 ' + b.full_name + ' ';
+        if (_showCode(b.abbr)) {
+          const code = document.createElement('span');
+          code.className = 'loc-pick-score';
+          code.textContent = b.abbr;
+          btn.appendChild(code);
+        }
+        btn.onclick = () => { results.innerHTML = ''; _pickSpotBuilding({ abbr: b.abbr, full_name: b.full_name }); };
+        results.appendChild(btn);
+      }
+    } catch {}
+  }, 200);
 });
 
-const FIELD_COLORS = {
-  name: { label: 'Event Name', cls: 'hl-name', emoji: '📌' },
-  location: { label: 'Location', cls: 'hl-location', emoji: '📍' },
-  foodType: { label: 'Food Type', cls: 'hl-foodType', emoji: '🍽' },
-  time: { label: 'Time', cls: 'hl-time', emoji: '🕐' },
-};
-
-function _showHighlights(text, fields) {
-  let highlighted = text;
-  const spans = [];
-  for (const [key, info] of Object.entries(FIELD_COLORS)) {
-    const f = fields[key];
-    if (f && f.found && f.span) {
-      spans.push({ span: f.span, cls: info.cls });
-    }
+// FastAPI returns `detail` as a string for HTTPException and as a list for
+// request validation errors.
+function _submitError(data) {
+  const d = data && data.detail;
+  if (typeof d === 'string') return d;
+  if (Array.isArray(d) && d.length) {
+    const field = d[0].loc && d[0].loc[d[0].loc.length - 1];
+    return field ? `${String(field).replace('_', ' ')}: ${d[0].msg}` : d[0].msg;
   }
-  spans.sort((a, b) => b.span.length - a.span.length);
-  for (const s of spans) {
-    const escaped = s.span.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    highlighted = highlighted.replace(new RegExp(escaped, 'i'), m => `<span class="${s.cls}">${m}</span>`);
+  return 'Submission failed — try again.';
+}
+
+async function submitSpot() {
+  const val = id => document.getElementById(id).value.trim();
+  const sugEl = document.getElementById('spot-suggestion');
+  const hasPin = _spotLat !== null && _spotLng !== null;
+
+  const missing = { 'spot-name': !val('spot-name'), 'spot-food': !val('spot-food'), 'spot-building': !_spotPicked && !hasPin };
+  for (const [id, isMissing] of Object.entries(missing)) {
+    document.getElementById(id).classList.toggle('spot-missing', isMissing);
   }
-  const hlDiv = document.getElementById('spot-highlighted');
-  hlDiv.innerHTML = highlighted;
-  hlDiv.style.display = 'block';
-  _spotValidated = true;
-}
-
-function _clearHighlights() {
-  document.getElementById('spot-highlighted').style.display = 'none';
-
-  document.querySelectorAll('.hint-missing').forEach(el => el.classList.remove('hint-missing'));
-  _spotValidated = false;
-  document.getElementById('spot-text').focus();
-}
-
-// Click on the highlight overlay to dismiss and edit
-document.getElementById('spot-highlighted').addEventListener('click', _clearHighlights);
-
-// Typing in the textarea clears validation state
-document.getElementById('spot-text').addEventListener('input', () => {
-  if (_spotValidated) _clearHighlights();
-});
-
-function _currentTimeString() {
-  const now = new Date();
-  let h = now.getHours(), m = now.getMinutes();
-  const ampm = h >= 12 ? 'pm' : 'am';
-  h = h % 12 || 12;
-  return `${h}:${m.toString().padStart(2, '0')}${ampm}`;
-}
-
-let _forceBuildingAbbr = null; // set after user picks from ambiguity UI
-let _validationCache = null;   // { text, result } — avoid re-calling Gemini for same input
-
-async function submitSpot(forceBuildingAbbr = null) {
-  const ta = document.getElementById('spot-text');
-  const text = ta.value.trim();
-  if (!text && !_spotImageBase64) {
-    toast('Please describe the food or attach a photo.');
+  if (Object.values(missing).some(Boolean)) {
+    sugEl.textContent = missing['spot-building'] && !missing['spot-name'] && !missing['spot-food']
+      ? 'Pick a building, or drag the 🍕 onto the map.'
+      : 'Fill in the highlighted fields.';
+    return;
+  }
+  const starts = val('spot-starts'), until = val('spot-until');
+  if (starts && until && new Date(until) <= new Date(starts)) {
+    sugEl.textContent = 'End time must be after the start time.';
     return;
   }
 
   const btn = document.getElementById('spot-submit');
   btn.disabled = true;
-  btn.textContent = 'Validating…';
+  btn.textContent = 'Submitting…';
+  sugEl.textContent = '';
+
+  // datetime-local values carry no timezone; send them as absolute instants.
+  const body = {
+    name: val('spot-name'),
+    food_type: val('spot-food'),
+    room: val('spot-room') || null,
+    description: val('spot-text') || null,
+    starts_at: starts ? new Date(starts).toISOString() : null,
+    expires_at: until ? new Date(until).toISOString() : null,
+    is_testing: document.getElementById('devMode').checked,
+  };
+  if (_spotPicked) body.building_abbr = _spotPicked.abbr;
+  if (hasPin) {
+    body.lat = _spotLat; body.lng = _spotLng;
+    // "Outside" only applies to the building the pin was dropped next to.
+    body.outside_building = _spotOutsideBuilding && !!_spotPicked && _spotPicked.abbr === _spotBuildingAbbr;
+  }
 
   try {
-    // Step 1: Validate — use cached result if text hasn't changed
-    let valData;
-    if (_validationCache && _validationCache.text === text) {
-      valData = _validationCache.result;
-    } else {
-      const valRes = await fetch(`${API_BASE}/events/validate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-      });
-      valData = await valRes.json();
-      if (!valRes.ok) { toast(valData.detail || 'Validation failed.'); return; }
-      _validationCache = { text, result: valData };
-    }
-
-    const fields = valData.fields || {};
-    let autoFilled = false;
-
-    // Auto-fill missing time
-    if (!fields.time || !fields.time.found) {
-      const timeStr = _currentTimeString();
-      const timeSuffix = `(starting now, ${timeStr})`;
-      ta.value = ta.value.trimEnd() + ' ' + timeSuffix;
-      fields.time = { found: true, value: timeStr, span: timeSuffix };
-      autoFilled = true;
-    }
-
-    // Auto-fill missing location from pin
-    const hasPin = _spotLat !== null && _spotLng !== null;
-    if ((!fields.location || !fields.location.found) && hasPin) {
-      const pinLabel = _spotBuildingAbbr
-        ? (_spotOutsideBuilding ? `Outside ${_spotBuildingAbbr}` : _spotBuildingAbbr)
-        : 'pin location';
-      const locSuffix = `(at ${pinLabel})`;
-      ta.value = ta.value.trimEnd() + ' ' + locSuffix;
-      fields.location = { found: true, value: pinLabel, span: locSuffix };
-      autoFilled = true;
-    }
-
-    // Check which fields are found and highlight missing ones in the hint text
-    let allFound = true;
-    for (const key of Object.keys(FIELD_COLORS)) {
-      const f = fields[key];
-      const found = f && f.found;
-      if (!found) allFound = false;
-      const hintEl = document.querySelector(`.hint-${key}`);
-      if (hintEl) hintEl.classList.toggle('hint-missing', !found);
-    }
-
-    const sugEl = document.getElementById('spot-suggestion');
-
-    if (!allFound) {
-      sugEl.textContent = valData.suggestion || 'Please add the missing details and try again.';
-      _showHighlights(ta.value.trim(), fields);
-      return;
-    }
-
-    // All fields found — show highlights
-    sugEl.textContent = '';
-    _showHighlights(ta.value.trim(), fields);
-
-    // If we auto-filled, pause 2s so user sees the additions before submitting
-    if (autoFilled) {
-      btn.textContent = 'Submitting…';
-      await new Promise(r => setTimeout(r, 2000));
-    } else {
-      btn.textContent = 'Submitting…';
-    }
-
-    // Submit
-    const body = { text: ta.value.trim() };
-    if (_spotImageBase64) { body.image_base64 = _spotImageBase64; body.image_mime = _spotImageMime; }
-    if (_spotLat !== null) { body.lat = _spotLat; body.lng = _spotLng; }
-    if (_spotBuildingAbbr) { body.building_abbr = _spotBuildingAbbr; body.outside_building = _spotOutsideBuilding; }
-    if (forceBuildingAbbr) { body.force_building_abbr = forceBuildingAbbr; }
-    body.is_testing = document.getElementById('devMode').checked;
-
     const res = await fetch(`${API_BASE}/events/submit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast(data.detail || 'Submission failed — try again.');
-    } else if (data.status === 'ambiguous') {
-      // Show location picker — don't close modal
-      _showLocationPicker(data.candidates);
-      btn.disabled = false;
-      btn.textContent = 'Submit';
+      sugEl.textContent = res.status === 429 ? 'Too many reports — wait a minute and try again.' : _submitError(data);
       return;
-    } else {
-      closeSpotModal();
-      toast(`Got it! ${data.foodType || 'Food event'} added.`);
-      await loadEvents();
-      // Pan map to the event location
-      const lat = data.lat, lng = data.lng;
-      if (lat && lng) {
-        map.flyTo({ center: [lng, lat], zoom: 17, speed: 1.2, curve: 1.4, essential: true });
-      }
+    }
+    closeSpotModal();
+    toast(`Got it! ${data.foodType || 'Food event'} added.`);
+    await loadEvents();
+    // Pan map to the event location
+    if (data.lat && data.lng) {
+      map.flyTo({ center: [data.lng, data.lat], zoom: 17, speed: 1.2, curve: 1.4, essential: true });
     }
   } catch {
-    toast('Network error — please try again.');
+    sugEl.textContent = 'Network error — please try again.';
   } finally {
     btn.disabled = false;
     btn.textContent = 'Submit';
   }
-}
-
-function _showLocationPicker(candidates) {
-  const picker  = document.getElementById('spot-loc-picker');
-  const btnWrap = document.getElementById('spot-loc-picker-btns');
-  picker.style.display = 'block';
-  btnWrap.innerHTML = candidates.map(c => `
-    <button class="loc-pick-btn" onclick="_pickLocation('${c.abbr}')">
-      🏛 ${c.full_name}
-      <span class="loc-pick-score">${Math.round(c.score * 100)}% match</span>
-    </button>
-  `).join('') + `
-    <button class="loc-pick-btn" onclick="_pickLocation(null)" style="color:var(--text-muted)">
-      ❓ None of these / Unknown location
-    </button>`;
-  // Scroll to the picker
-  picker.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-}
-
-async function _pickLocation(abbr) {
-  document.getElementById('spot-loc-picker').style.display = 'none';
-  await submitSpot(abbr);
 }
 
 // ── Helpers ──
@@ -2821,75 +2723,6 @@ function eventMatchesDiet(event, filters) {
 // Load saved filters on startup
 loadDietFilters();
 
-// ── Voice input (Web Speech API) ──
-const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-let _recognition = null;
-let _isListening = false;
-
-function toggleVoiceInput() {
-  if (!SpeechRecognition) {
-    toast('Speech recognition not supported in this browser. Try Chrome or Edge.');
-    return;
-  }
-  if (_isListening) {
-    _recognition.stop();
-    return;
-  }
-
-  _recognition = new SpeechRecognition();
-  _recognition.lang = 'en-US';
-  _recognition.interimResults = true;
-  _recognition.maxAlternatives = 1;
-
-  const btn    = document.getElementById('spot-mic-btn');
-  const status = document.getElementById('spot-voice-status');
-  const ta     = document.getElementById('spot-text');
-  const existingText = ta.value.trim();
-
-  _recognition.onstart = () => {
-    _isListening = true;
-    btn.classList.add('listening');
-    btn.textContent = '⏹ Stop';
-    status.textContent = 'Listening…';
-  };
-
-  // Keep a snapshot of existing text so interim results don't stomp it
-  let interim = '';
-  _recognition.onresult = e => {
-    interim = '';
-    let final = '';
-    for (const result of e.results) {
-      if (result.isFinal) final += result[0].transcript;
-      else interim += result[0].transcript;
-    }
-    ta.value = existingText
-      ? existingText + ' ' + (final || interim)
-      : (final || interim);
-  };
-
-  _recognition.onerror = e => {
-    const msgs = { 'no-speech': 'No speech detected.', 'not-allowed': 'Microphone access denied.', 'network': 'Network error.' };
-    status.textContent = msgs[e.error] || `Error: ${e.error}`;
-  };
-
-  _recognition.onend = () => {
-    _isListening = false;
-    btn.classList.remove('listening');
-    btn.textContent = '🎙 Speak';
-    if (!status.textContent.startsWith('Error') && !status.textContent.startsWith('No speech')) {
-      status.textContent = '';
-    }
-  };
-
-  _recognition.start();
-}
-
-// Stop recognition when the spot modal closes
-const _origCloseSpotModal = closeSpotModal;
-closeSpotModal = function() {
-  if (_recognition && _isListening) _recognition.stop();
-  _origCloseSpotModal();
-};
 </script>
 
 <script src="https://api.mapbox.com/mapbox-gl-js/v3.10.0/mapbox-gl.js"></script>

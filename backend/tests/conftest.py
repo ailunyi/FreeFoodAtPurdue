@@ -74,7 +74,6 @@ def client(api_module):
     from fastapi.testclient import TestClient
 
     api_module._RATE_BUCKETS.clear()
-    api_module._EXTRACTION_CACHE.clear()
     api_module._dining_cache.clear()
     yield TestClient(api_module.app)
     api_module._RATE_BUCKETS.clear()

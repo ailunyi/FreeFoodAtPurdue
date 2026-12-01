@@ -311,6 +311,7 @@ body { margin: 0; font-family: 'Inter', system-ui, sans-serif; }
 #spot-modal {
   background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
   width: min(440px, 92vw);
+  max-height: 90vh; overflow-y: auto; box-sizing: border-box;
   box-shadow: 0 8px 32px rgba(0,0,0,.18);
   transform: translateY(16px) scale(.97); transition: transform .2s;
   padding: 20px 22px 18px;
@@ -318,77 +319,35 @@ body { margin: 0; font-family: 'Inter', system-ui, sans-serif; }
 #spot-overlay.show #spot-modal { transform: translateY(0) scale(1); }
 #spot-modal h2 { font-size: .95rem; font-weight: 700; color: var(--text-primary); margin-bottom: 4px; margin-top: 0; }
 #spot-modal .spot-hint { font-size: .73rem; color: var(--text-muted); margin-bottom: 14px; }
-#spot-modal .spot-hint .hint-name     { color: #1565c0; font-weight: 600; }
-#spot-modal .spot-hint .hint-location { color: #2e7d32; font-weight: 600; }
-#spot-modal .spot-hint .hint-foodType { color: #e65100; font-weight: 600; }
-#spot-modal .spot-hint .hint-time     { color: #7b1fa2; font-weight: 600; }
-#spot-modal .spot-hint .hint-missing  { text-decoration: underline wavy #d32f2f; }
-#spot-loc-hint { font-size: .7rem; color: var(--text-muted); margin-bottom: 12px; }
-#spot-text {
-  width: 100%; min-height: 80px; resize: vertical;
-  border: 1px solid var(--border-btn); border-radius: 8px;
-  padding: 9px 11px; font-size: .84rem; color: var(--text-primary);
+#spot-loc-hint { font-size: .7rem; color: var(--text-muted); margin-top: 6px; }
+.spot-field { display: block; margin-bottom: 10px; min-width: 0; }
+.spot-field > span { display: block; font-size: .72rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; }
+.spot-row { display: flex; flex-wrap: wrap; column-gap: 10px; }
+.spot-row .spot-field { flex: 1 1 170px; margin-bottom: 4px; }
+.spot-note { font-size: .7rem; color: var(--text-muted); margin-bottom: 10px; }
+.spot-input, #spot-text {
+  width: 100%; border: 1px solid var(--border-btn); border-radius: 8px;
+  padding: 8px 11px; font-size: .84rem; color: var(--text-primary);
   background: var(--surface-input); font-family: inherit;
   box-sizing: border-box; margin: 0;
 }
-#spot-text:focus { outline: none; border-color: var(--accent); }
-#spot-text-wrap { position: relative; margin-bottom: 10px; }
-#spot-highlighted {
-  position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-  padding: 9px 11px;
-  border: 1px solid var(--accent); border-radius: 8px;
-  background: var(--surface-input); font-size: .84rem; line-height: 1.5;
-  color: var(--text-primary); cursor: text;
-  white-space: pre-wrap; word-wrap: break-word;
-  overflow-y: auto;
+#spot-text { min-height: 64px; resize: vertical; }
+.spot-input:focus, #spot-text:focus { outline: none; border-color: var(--accent); }
+.spot-input.spot-missing { border-color: #d32f2f; box-shadow: 0 0 0 1px #d32f2f; }
+.spot-picked {
+  display: flex; align-items: center; gap: 8px; justify-content: space-between;
+  padding: 8px 11px; border: 1px solid var(--border-btn); border-radius: 8px;
+  background: var(--surface-light); font-size: .84rem; color: var(--text-primary);
 }
-#spot-highlighted .hl-name     { background: #bbdefb; border-radius: 3px; padding: 0 3px; }
-#spot-highlighted .hl-location { background: #c8e6c9; border-radius: 3px; padding: 0 3px; }
-#spot-highlighted .hl-foodType { background: #ffe0b2; border-radius: 3px; padding: 0 3px; }
-#spot-highlighted .hl-time     { background: #e1bee7; border-radius: 3px; padding: 0 3px; }
-#spot-attach-row {
-  display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
-  width: 100%; box-sizing: border-box;
+.spot-link {
+  background: none; border: none; padding: 0; cursor: pointer; flex-shrink: 0;
+  color: var(--accent); font-size: .78rem; font-weight: 600;
 }
-#spot-attach-row #spot-mic-btn { margin-left: auto; }
-#spot-image-label {
-  display: inline-block; cursor: pointer;
-  font-size: .74rem; color: var(--text-secondary);
-  border: 1px dashed var(--border-input); border-radius: 7px;
-  padding: 5px 12px; background: var(--surface-light);
-}
-#spot-image-label:hover { background: var(--surface-hover); }
-#spot-image-input { display: none; }
-#spot-image-preview { font-size: .72rem; color: var(--text-body); }
-#spot-mic-btn {
-  display: flex; align-items: center; gap: 6px;
-  padding: 6px 14px; border-radius: 7px;
-  border: 1px solid var(--border-btn); background: var(--surface-light);
-  color: var(--text-body); font-size: .78rem; font-weight: 600;
-  cursor: pointer; transition: background .15s, border-color .15s;
-  white-space: nowrap;
-}
-#spot-mic-btn:hover { background: var(--surface-hover); }
-#spot-mic-btn.listening {
-  background: #fdeee8; border-color: #f0b898; color: #a03010;
-  animation: micPulse 1.2s ease-in-out infinite;
-}
-@keyframes micPulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(192,80,32,.3); }
-  50%      { box-shadow: 0 0 0 6px rgba(192,80,32,0); }
-}
-#spot-voice-status { font-size: .71rem; color: var(--text-muted); font-style: italic; flex: 1; }
-#spot-suggestion { font-size: .73rem; color: var(--text-muted); margin-top: 6px; font-style: italic; min-height: 1em; }
-#spot-loc-picker {
-  margin-top: 10px; padding: 10px 12px;
-  background: var(--surface-light); border-radius: 10px;
-  border: 1px solid var(--border-btn);
-}
-#spot-loc-picker .label { font-size: .8rem; font-weight: 700; color: var(--text-primary); margin-bottom: 8px; }
-#spot-loc-picker .btns { display: flex; flex-direction: column; gap: 6px; }
+#spot-suggestion { font-size: .75rem; color: #d32f2f; margin-top: 2px; min-height: 1em; }
+.spot-results { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .loc-pick-btn {
   background: var(--surface); border: 1.5px solid var(--border-btn); border-radius: 8px;
-  padding: 8px 12px; text-align: left; cursor: pointer; font-size: .82rem;
+  padding: 7px 12px; text-align: left; cursor: pointer; font-size: .82rem;
   color: var(--text-primary); transition: background .15s, border-color .15s;
 }
 .loc-pick-btn:hover { background: var(--surface-hover); border-color: var(--accent); }
