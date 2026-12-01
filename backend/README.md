@@ -5,7 +5,7 @@ FastAPI server and source pollers. This is where events get collected, parsed, s
 ## Requirements
 
 - Python 3.12 or newer
-- A Google Gemini API key (used for event extraction, classification, and building-name embeddings)
+- An OpenAI API key (used for event extraction, classification, and building-name embeddings)
 - A GroupMe access token, if you want to run the GroupMe poller
 
 ## Setup
@@ -21,14 +21,16 @@ Fill in `.env`:
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `GEMINI_API_KEY` | yes | Gemini API key for extraction and embeddings |
+| `OPENAI_API_KEY` | yes | OpenAI API key for extraction and embeddings |
+| `OPENAI_MODEL` | no | Model for extraction and classification, default `gpt-5.4-mini` |
+| `OPENAI_EMBED_MODEL` | no | Model for building-name embeddings, default `text-embedding-3-small`. Changing it requires `python build_embeddings.py` |
 | `GROUPME_TOKEN` | for the poller | GroupMe user API token |
 | `GROUPME_GROUP_ID` | for the poller | The group to watch |
 | `TEST_GROUP_ID` | no | Optional second group treated as test data |
 | `INGEST_API_KEY` | for ingest | Shared secret for `POST /events/ingest_instagram` |
 | `POLL_SECONDS` | no | GroupMe poll interval, default 5 |
 | `BOILERLINK_POLL_SECONDS` | no | BoilerLink poll interval, default 300 |
-| `GEMINI_QUOTA_COOLDOWN_SECONDS` | no | Pause after a Gemini quota error, default 600 |
+| `LLM_QUOTA_COOLDOWN_SECONDS` | no | Pause after a rate-limit or quota error, default 600 |
 | `SUBMIT_RATE_LIMIT_PER_MIN` | no | Per-IP limit on `POST /events/submit`, default 5 |
 | `VOTE_RATE_LIMIT_PER_MIN` | no | Per-IP limit on vote endpoints, default 30 |
 | `CORS_ALLOW_ORIGINS` | no | Comma-separated browser origins allowed to call the API, default `*` |
@@ -85,7 +87,7 @@ The Instagram poller is separate and optional: `python instagram_poller.py`.
 
 ### Submitting a sighting
 
-`POST /events/submit` takes the report form's fields and stores them as entered. No Gemini call is made, so the same input always produces the same event.
+`POST /events/submit` takes the report form's fields and stores them as entered. No model is called, so the same input always produces the same event.
 
 | Field | Required | Notes |
 |---|---|---|
@@ -99,7 +101,7 @@ The Instagram poller is separate and optional: `python instagram_poller.py`.
 | `expires_at` | no | ISO 8601; defaults to 3 hours after `starts_at`. Must be after `starts_at` and in the future |
 | `description` | no | Up to 1000 characters |
 
-Submissions are rate limited per IP. The Instagram ingest endpoint still uses Gemini and enforces size limits on text and images, so a public deployment does not turn into an open Gemini proxy.
+Submissions are rate limited per IP. The Instagram ingest endpoint still calls the model and enforces size limits on text and images, so a public deployment does not turn into an open model proxy.
 
 ## Tests
 
@@ -108,4 +110,4 @@ pip install -r requirements-dev.txt
 pytest tests
 ```
 
-The tests create their own throwaway SQLite databases and stub out Gemini, so they run without any keys or network access.
+The tests create their own throwaway SQLite databases and stub out the model, so they run without any keys or network access.

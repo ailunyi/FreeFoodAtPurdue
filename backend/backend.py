@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-GroupMe poller with Gemini parsing.
+GroupMe poller with LLM parsing.
 
 - Polls /groups/{group_id}/messages with after_id (no bot/admin needed).
-- Sends each new message (text and/or image) to Gemini 2.5 Flash.
+- Sends each new message (text and/or image) to the OpenAI model in llm.py.
 - Extracts structured free food events: building, room, foodType, expiresAt.
 - Normalizes building names against buildings.db (same catalog as "building locations/import_buildings.py") and attaches coordinates.
 - Writes events to SQLite and serves them via FastAPI on port 8000.
@@ -29,7 +29,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
 import google.cloud.logging
-import google.generativeai as genai
 import requests
 import uvicorn
 from dotenv import load_dotenv
@@ -37,7 +36,7 @@ from dotenv import load_dotenv
 from building_matcher import BuildingMatcher
 from boilerlink_poller import poll_boilerlink
 from database import init_db, insert_event, update_event, insert_message, insert_gemini_response, is_duplicate_event, merge_duplicate_event, load_buildings_from_db
-from gemini_utils import GeminiQuotaError, is_quota_error
+from llm import LLM, LLMQuotaError, is_quota_error, from_env as llm_from_env
 
 load_dotenv()
 
@@ -50,8 +49,8 @@ API_BASE = "https://api.groupme.com/v3"
 # Messages sent by the app start with this marker so the poller can skip them.
 APP_MESSAGE_MARKER = "📍 Food spotted via app!"
 
-# How long to pause Gemini calls after a quota / rate-limit error.
-QUOTA_COOLDOWN_SECONDS = float(os.getenv("GEMINI_QUOTA_COOLDOWN_SECONDS", "600"))
+# How long to pause model calls after a quota / rate-limit error.
+QUOTA_COOLDOWN_SECONDS = float(os.getenv("LLM_QUOTA_COOLDOWN_SECONDS", "600"))
 
 EXTRACTION_PROMPT = """
 You are a food event extractor for Purdue University campus.
@@ -239,7 +238,7 @@ def _format_events_summary(recent_events: Dict[int, Dict[str, Any]]) -> str:
 
 
 def parse_message(
-    gemini_model: Any,
+    llm: LLM,
     m: Dict[str, Any],
     history: List[Dict[str, Any]],
     force: bool = False,
@@ -268,19 +267,18 @@ def parse_message(
             image_resp.raise_for_status()
             mime = image_resp.headers.get("content-type", "image/jpeg").split(";")[0]
             image_data = base64.b64encode(image_resp.content).decode()
-            user_parts = [prompt, {"mime_type": mime, "data": image_data}]
+            images = [(mime, image_data)]
         else:
-            user_parts = [prompt]
+            images = []
 
-        contents = history + [{"role": "user", "parts": user_parts}]
-        raw_response = gemini_model.generate_content(contents).text.strip()
+        raw_response = llm.generate(prompt, images=images, history=history)
 
         # Update rolling history (max 10 entries = 5 user/model pairs).
         # Store only the plain message text — never the extraction prompt or
         # image bytes, which would otherwise be re-sent on every future call.
         history_block = message_block + ("\n[image attached]" if image_urls else "")
-        history.append({"role": "user",  "parts": [history_block]})
-        history.append({"role": "model", "parts": [raw_response]})
+        history.append({"role": "user",      "content": history_block})
+        history.append({"role": "assistant", "content": raw_response})
         while len(history) > 10:
             history.pop(0)
             history.pop(0)
@@ -288,16 +286,16 @@ def parse_message(
         if not raw_response or raw_response == "null":
             return raw_response, None
 
-        return raw_response, _parse_gemini_response(raw_response)
+        return raw_response, _parse_llm_response(raw_response)
 
     except Exception as e:
         if is_quota_error(e):
-            raise GeminiQuotaError(str(e)) from e
-        log.error("[gemini] error: %s", e)
+            raise LLMQuotaError(str(e)) from e
+        log.error("[llm] error: %s", e)
         return raw_response, None
 
 
-def _parse_gemini_response(raw: str) -> Optional[Dict[str, Any]]:
+def _parse_llm_response(raw: str) -> Optional[Dict[str, Any]]:
     """Strip markdown, parse JSON, check confidence. Returns dict or None."""
     cleaned = raw
     if cleaned.startswith("```"):
@@ -315,20 +313,17 @@ def _parse_gemini_response(raw: str) -> Optional[Dict[str, Any]]:
 
 
 # ── Module-level shared resources (used by both poller and API) ──
-_gemini_model: Any = None
+_llm: Optional[LLM] = None
 _buildings: dict = {}
 _matcher: Optional[BuildingMatcher] = None
 
 
 def _init_shared_resources() -> None:
-    """Initialize Gemini model, buildings, and embedding matcher."""
-    global _gemini_model, _buildings, _matcher
-    api_key = os.getenv("GEMINI_API_KEY", "")
-    if api_key:
-        genai.configure(api_key=api_key)
-        _gemini_model = genai.GenerativeModel("gemini-2.5-flash")
+    """Initialize the LLM client, buildings, and embedding matcher."""
+    global _llm, _buildings, _matcher
+    _llm = llm_from_env()
     _buildings = load_buildings()
-    _matcher = BuildingMatcher(_buildings)
+    _matcher = BuildingMatcher(_buildings, llm=_llm)
     try:
         _matcher.load_index()
     except Exception as e:
@@ -340,7 +335,7 @@ def poll_group(
     token: str,
     group_id: str,
     is_testing: bool,
-    gemini_model: Any,
+    llm: Any,
     matcher: BuildingMatcher,
     poll_seconds: float,
     state_file: str,
@@ -348,7 +343,7 @@ def poll_group(
 ) -> None:
     """Poll a single GroupMe group indefinitely."""
     label = "[test]" if is_testing else "[prod]"
-    gemini_history: List[Dict[str, Any]] = []  # rolling 10-entry conversation window
+    llm_history: List[Dict[str, Any]] = []  # rolling 10-entry conversation window
     recent_events: Dict[int, Dict[str, Any]] = {}  # event_id -> {building, food_type, name, time}
     EVENT_WINDOW = 600  # seconds to keep events in the buffer
 
@@ -416,11 +411,11 @@ def poll_group(
 
                 in_followup = bool(recent_events)
                 try:
-                    raw_response, event = parse_message(gemini_model, m, gemini_history,
+                    raw_response, event = parse_message(llm, m, llm_history,
                                                         force=in_followup, recent_events=recent_events)
-                except GeminiQuotaError as e:
+                except LLMQuotaError as e:
                     # Don't advance last_id — retry this message after the cooldown.
-                    log.error("%s [gemini] quota/rate limit hit, cooling down %ss: %s",
+                    log.error("%s [llm] quota/rate limit hit, cooling down %ss: %s",
                               label, QUOTA_COOLDOWN_SECONDS, e)
                     quota_hit = True
                     break
@@ -515,19 +510,19 @@ def main() -> None:
     token          = env("GROUPME_TOKEN")
     group_id       = env("GROUPME_GROUP_ID")
     test_group_id  = os.getenv("TEST_GROUP_ID", "").strip()
-    gemini_api_key = env("GEMINI_API_KEY")
+    env("OPENAI_API_KEY")  # required: fail fast if missing
     poll_seconds   = float(os.getenv("POLL_SECONDS", "5"))
     state_file     = os.getenv("STATE_FILE", ".groupme_last_id.txt")
     include_system = os.getenv("INCLUDE_SYSTEM", "0") == "1"
 
     init_db()
     _init_shared_resources()
-    gemini_model = _gemini_model
+    llm          = _llm
     matcher      = _matcher
 
     common = dict(
         token=token,
-        gemini_model=gemini_model,
+        llm=llm,
         matcher=matcher,
         poll_seconds=poll_seconds,
         include_system=include_system,
@@ -559,7 +554,7 @@ def main() -> None:
     threads.append(threading.Thread(
         target=poll_boilerlink,
         kwargs=dict(
-            gemini_model=gemini_model,
+            llm=llm,
             matcher=matcher,
             poll_seconds=boilerlink_poll_seconds,
         ),

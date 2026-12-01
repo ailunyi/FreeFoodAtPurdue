@@ -1,9 +1,9 @@
 """
-Vector-based building matcher using Gemini embeddings.
+Vector-based building matcher using embeddings from llm.LLM.
 
 Replaces the old rapidfuzz fallback with semantic similarity:
   Phase 1: O(1) exact match on abbr / full_name / aliases (dict lookup)
-  Phase 2: Embed the query via Gemini, cosine-similarity against cached building vectors
+  Phase 2: Embed the query, cosine-similarity against cached building vectors
 """
 
 from __future__ import annotations
@@ -13,27 +13,32 @@ import logging
 import os
 from typing import Optional, Tuple
 
-import google.generativeai as genai
 import numpy as np
+
+from llm import LLM
 
 log = logging.getLogger(__name__)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 _CACHE_PATH = os.path.join(BASE_DIR, "building_embeddings.npz")
-_EMBED_MODEL = "models/gemini-embedding-001"
 _BATCH_SIZE = 100
-_SIMILARITY_THRESHOLD = 0.60
+# Calibrated for text-embedding-3-small on 69 real location strings from past
+# GroupMe messages: matches at or above 0.50 were nearly all right, and those
+# below mostly wrong. Re-check it if OPENAI_EMBED_MODEL changes.
+_SIMILARITY_THRESHOLD = 0.50
 
 
 class BuildingMatcher:
     """Resolve a free-text building name to a known (full_name, abbr, lat, lng)."""
 
-    def __init__(self, buildings: dict) -> None:
+    def __init__(self, buildings: dict, llm: Optional[LLM] = None) -> None:
         """
         Args:
             buildings: {abbr: {full_name, lat, lng, aliases, ...}} — from load_buildings_from_db().
+            llm: embeds queries and candidates. Without it only exact matching works.
         """
         self._buildings = buildings
+        self._llm = llm
 
         # Phase-1 exact-match index: lowercase string -> abbr
         self._exact: dict[str, str] = {}
@@ -62,6 +67,9 @@ class BuildingMatcher:
         Run build_embeddings.py to generate/update the cache."""
         if not self._cand_texts:
             log.warning("[matcher] no candidate texts — skipping index load")
+            return
+        if self._llm is None:
+            log.warning("[matcher] no LLM configured — vector search disabled; exact match still works")
             return
 
         if not os.path.exists(_CACHE_PATH):
@@ -99,6 +107,8 @@ class BuildingMatcher:
         if not self._cand_texts:
             log.warning("[matcher] no candidate texts to embed")
             return
+        if self._llm is None:
+            raise RuntimeError("BuildingMatcher.build_index needs an LLM to embed with")
 
         # Try incremental update unless forced
         if not force_full and os.path.exists(_CACHE_PATH):
@@ -106,7 +116,8 @@ class BuildingMatcher:
                 cached = np.load(_CACHE_PATH, allow_pickle=True)
                 old_texts = list(cached["texts"]) if "texts" in cached else []
                 old_vecs = cached["vectors"] if "texts" in cached else None
-                if old_vecs is not None and len(old_texts) == len(old_vecs):
+                same_model = "model" in cached and cached["model"].item() == self._llm.embed_model
+                if same_model and old_vecs is not None and len(old_texts) == len(old_vecs):
                     return self._incremental_update(old_texts, old_vecs)
             except Exception as e:
                 log.warning("[matcher] could not load cache for incremental update (%s), doing full rebuild", e)
@@ -121,8 +132,7 @@ class BuildingMatcher:
         all_vecs: list[list[float]] = []
         for i in range(0, len(self._cand_texts), _BATCH_SIZE):
             batch = self._cand_texts[i : i + _BATCH_SIZE]
-            resp = genai.embed_content(model=_EMBED_MODEL, content=batch)
-            all_vecs.extend(resp["embedding"])
+            all_vecs.extend(self._llm.embed(batch))
 
         self._embeddings = np.array(all_vecs, dtype=np.float32)
         norms = np.linalg.norm(self._embeddings, axis=1, keepdims=True)
@@ -167,8 +177,7 @@ class BuildingMatcher:
         new_vecs: list[list[float]] = []
         for i in range(0, len(new_texts), _BATCH_SIZE):
             batch = new_texts[i : i + _BATCH_SIZE]
-            resp = genai.embed_content(model=_EMBED_MODEL, content=batch)
-            new_vecs.extend(resp["embedding"])
+            new_vecs.extend(self._llm.embed(batch))
 
         # Normalize and insert
         new_arr = np.array(new_vecs, dtype=np.float32)
@@ -190,6 +199,7 @@ class BuildingMatcher:
             vectors=self._embeddings,
             texts=np.array(self._cand_texts, dtype=object),
             hash=cache_hash,
+            model=self._llm.embed_model,
         )
         self._index_ready = True
         log.info("[matcher] saved %d embeddings to %s", len(self._embeddings), _CACHE_PATH)
@@ -202,8 +212,7 @@ class BuildingMatcher:
         if key in self._embed_cache:
             return self._embed_cache[key]
         try:
-            resp = genai.embed_content(model=_EMBED_MODEL, content=[name.strip()])
-            q = np.array(resp["embedding"][0], dtype=np.float32)
+            q = np.array(self._llm.embed([name.strip()])[0], dtype=np.float32)
             q /= np.linalg.norm(q) or 1.0
             scores = self._embeddings @ q
             if len(self._embed_cache) >= self._MAX_CACHE_SIZE:
@@ -362,8 +371,9 @@ class BuildingMatcher:
         return best_result, candidates, is_ambiguous
 
     def _compute_hash(self) -> str:
-        """Deterministic hash of the candidate list for cache invalidation."""
+        """Deterministic hash of the embedding model and candidate list for cache invalidation."""
         h = hashlib.sha256()
+        h.update((self._llm.embed_model if self._llm else "").encode())
         for t in self._cand_texts:
             h.update(t.encode())
         return h.hexdigest()[:16]

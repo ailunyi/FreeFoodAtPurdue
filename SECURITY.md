@@ -10,4 +10,4 @@ If you cannot use GitHub's reporting flow, open a regular issue that only says y
 
 ## Scope
 
-The backend API is the main concern: anything that lets an attacker read data they should not see, write or delete events they should not touch, or drive up third-party API costs (the Gemini endpoints are the sensitive ones). Issues in the iOS app or web demo are welcome too.
+The backend API is the main concern: anything that lets an attacker read data they should not see, write or delete events they should not touch, or drive up third-party API costs (the endpoints that call the OpenAI model are the sensitive ones). Issues in the iOS app or web demo are welcome too.
